@@ -1,6 +1,10 @@
-# SyncorX
+<p align="center">
+  <img src="web/public/icon.svg" width="96" height="96" alt="SyncorX Logo" />
+</p>
 
-*Your people. Your chaos. Your screen.*
+<h1 align="center">SyncorX</h1>
+
+<p align="center"><em>Your people. Your chaos. Your screen.</em></p>
 
 This project proposes a lightweight, cross-platform video conferencing and synchronized watch-party app built for minimal RAM and CPU usage. It enforces a host-controlled single-presenter lock so only one authorized user can stream at a time, either from their local device or by pasting and dragging video links like YouTube into a shared embedded frame alongside participant tiles. Before or during a session, hosts can toggle auto-sync, a one-click Sync-to-Host button, per-user sync status badges, and an audio-only low-data mode to keep weak connections smooth. Additional features include a watch queue, voice ducking, timestamped chat with light reactions, pause-for-all, mute-all, room locking with knock-to-join, and cinema mode. Built with Svelte 5 and Tauri 2 for Linux, Windows, Android, and browsers, paired with a fast, low-memory Go WebSocket backend and WebRTC, the app delivers efficient real-time streaming everywhere.
 
@@ -38,32 +42,62 @@ This project proposes a lightweight, cross-platform video conferencing and synch
 
 ## Quick Start
 
+### Prerequisites
+
+- **Go** `1.27+` ([go.dev/dl](https://go.dev/dl/))
+- **Node.js** `20+` & `npm` ([nodejs.org](https://nodejs.org/))
+- **Git** *(optional: Docker if running via container)*
+
+### 0. Clone the Repository
+
+> **Note:** The repository name ends with a trailing `.` — keep it when cloning.
+
+```bash
+# HTTPS
+git clone https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen. SyncorX
+cd SyncorX
+
+# Or SSH
+git clone git@github.com:apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen. SyncorX
+cd SyncorX
+```
+
 ### 1. Run in Dev Mode (Hot Reload)
 
-Terminal 1 (Go backend on `:8080`):
+Terminal 1 — Go backend (`:8080`):
 ```bash
 cd server
+go mod download
 go run .
 ```
 
-Terminal 2 (Svelte 5 frontend on `:5173`, proxied to `:8080`):
+Terminal 2 — Svelte 5 frontend (`:5173`, proxied to `:8080`):
 ```bash
 cd web
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Open **`http://localhost:5173`**.
 
-### 2. Run as a Single Binary (HTTP)
+### 2. Build & Run as a Single Binary (Production HTTP)
 
 ```bash
-cd web && npm run build
-cd ../server && go build -o syncorx-server .
-./syncorx-server -addr :8080
+# Build frontend into web/dist
+cd web
+npm install
+npm run build
+
+# Build Go server binary
+cd ../server
+go build -o syncorx-server .
+
+# Start from repo root (auto-serves web/dist + /ws + /api/*)
+cd ..
+./server/syncorx-server -addr :8080
 ```
 
-The Go binary automatically detects and serves `web/dist` alongside `/ws` and `/api/*`.
+Open **`http://localhost:8080`**.
 
 ### 3. Test on Phones over Local Wi-Fi (Built-in HTTPS)
 
@@ -73,7 +107,17 @@ Mobile browsers require **HTTPS** for camera, microphone, clipboard, and PWA ins
 ./server/syncorx-server -addr :8443 -tls
 ```
 
-Open **`https://<YOUR-PC-LAN-IP>:8443`** on your phone (note the **`https://`** prefix) and accept the self-signed certificate warning once for local testing.
+Find your PC's local IP (`hostname -I` on Linux, `ipconfig` on Windows), then open **`https://<YOUR-PC-LAN-IP>:8443`** on your phone (include **`https://`** explicitly) and accept the self-signed certificate warning once for local testing.
+
+### 4. Run with Docker
+
+```bash
+cp .env.example .env
+# Edit .env if you want to add TURN credentials or change the port
+
+docker build -t syncorx .
+docker run -d -p 8080:8080 --env-file .env --name syncorx syncorx
+```
 
 ## Configuration
 
