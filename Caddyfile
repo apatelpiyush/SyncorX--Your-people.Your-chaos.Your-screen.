@@ -1,0 +1,5 @@
+# Replace with your real domain pointing to your server IP.
+# Caddy automatically issues & renews trusted HTTPS certificates and proxies WebSockets.
+syncorx.yourdomain.com {
+    reverse_proxy 127.0.0.1:8080
+}

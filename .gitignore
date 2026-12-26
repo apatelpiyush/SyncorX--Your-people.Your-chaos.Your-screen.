@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+web/node_modules/
+
+# Build outputs
+web/dist/
+server/syncorx-server
+server/bin/
+dist/
+*.exe
+
+# Logs & temp
+*.log
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# Go
+*.test
+*.out
+
+# Tauri (later)
+src-tauri/target/

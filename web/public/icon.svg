@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="syncorx-clip">
+      <rect width="512" height="512" rx="112"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#syncorx-clip)">
+    <rect width="512" height="512" fill="#0a0a0a"/>
+    <rect x="70" y="90" width="268" height="196" rx="18" fill="#b4b4bb"/>
+    <polygon points="128,148 128,228 196,188" fill="#0a0a0a"/>
+    <rect x="164" y="216" width="286" height="214" rx="26" fill="#0a0a0a"/>
+    <rect x="174" y="226" width="266" height="194" rx="18" fill="#e63946"/>
+    <polygon points="276,283 276,363 346,323" fill="#0a0a0a"/>
+    <path d="M250 148 H378" stroke="#0a0a0a" stroke-width="40" stroke-linecap="butt"/>
+    <path d="M342 114 L388 148 L342 182" fill="none" stroke="#0a0a0a" stroke-width="38" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M254 148 H370" stroke="#e63946" stroke-width="22" stroke-linecap="butt"/>
+    <path d="M344 120 L380 148 L344 176" fill="none" stroke="#e63946" stroke-width="22" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M262 364 H134" stroke="#0a0a0a" stroke-width="40" stroke-linecap="butt"/>
+    <path d="M170 330 L124 364 L170 398" fill="none" stroke="#0a0a0a" stroke-width="38" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M258 364 H142" stroke="#b4b4bb" stroke-width="22" stroke-linecap="butt"/>
+    <path d="M168 336 L132 364 L168 392" fill="none" stroke="#b4b4bb" stroke-width="22" stroke-linecap="butt" stroke-linejoin="miter"/>
+  </g>
+</svg>
