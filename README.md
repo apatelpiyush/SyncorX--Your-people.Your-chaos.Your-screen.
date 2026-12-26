@@ -175,3 +175,9 @@ docker run -d -p 8080:8080 --env-file .env --name syncorx syncorx
 - End-to-end multi-device testing (PC + Android/iOS)
 - Public deployment on a free-tier host with real HTTPS domain (and optional TURN)
 - Tauri 2 native wrappers for Linux, Windows, and Android (on Ubuntu 24.04, install WebKitGTK libs once: `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`)
+
+## License
+
+Copyright (c) 2026 **Piyush Patel (`apatelpiyush`)**. All rights reserved.
+
+SyncorX is licensed for **personal, educational, and non-commercial use only** in its unmodified form. Modifying, redistributing, creating derivative works, or commercial use requires prior written permission. See [`LICENSE`](LICENSE) for full terms.
