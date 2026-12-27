@@ -931,7 +931,7 @@
       if (!ok) {
         muted = true;
         showToast(
-          location.protocol === 'https:' || location.hostname === 'localhost'
+          window.isSecureContext || location.hostname === 'tauri.localhost'
             ? 'Could not access microphone — check permission'
             : 'Mic requires HTTPS on mobile browsers'
         );
@@ -956,7 +956,7 @@
     if (!wantOff && !ok) {
       camOff = true;
       showToast(
-        location.protocol === 'https:' || location.hostname === 'localhost'
+        window.isSecureContext || location.hostname === 'tauri.localhost'
           ? 'Could not access camera — check permission'
           : 'Camera requires HTTPS on mobile browsers'
       );

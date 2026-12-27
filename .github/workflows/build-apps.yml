@@ -7,9 +7,6 @@ on:
         description: "Default SyncorX HTTPS server URL (e.g. https://syncorx.onrender.com)"
         required: false
         default: "https://syncorx.onrender.com"
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write
@@ -146,6 +143,26 @@ jobs:
           echo '{"name":"syncorx-root","private":true,"scripts":{"tauri":"tauri"}}' > package.json
           npm install --no-save @tauri-apps/cli@2
           npx tauri android init --ci
+          python3 - <<'PY'
+          path = "src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              xml = f.read()
+          perms = [
+              '    <uses-permission android:name="android.permission.CAMERA" />',
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+              '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.microphone" android:required="false" />',
+          ]
+          missing = [p for p in perms if p.strip() not in xml]
+          if missing:
+              block = "\n".join(missing) + "\n"
+              xml = xml.replace("<application", block + "    <application", 1)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(xml)
+          print("=== AndroidManifest.xml ===")
+          print(xml)
+          PY
           npx tauri icon web/public/icon-512.png
           npx tauri android build --apk --debug --target aarch64
 

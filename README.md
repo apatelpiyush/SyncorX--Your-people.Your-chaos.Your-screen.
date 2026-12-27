@@ -8,7 +8,6 @@
 
 <p align="center">
   <a href="https://syncorx.onrender.com"><strong>Live Web App</strong></a> ·
-  <a href="https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/latest"><strong>Download v1.1.0</strong></a> ·
   <a href="INSTALLATION.md">Installation</a> ·
   <a href="API.md">API & Protocol</a> ·
   <a href="ARCHITECTURE.md">Architecture</a> ·
@@ -17,20 +16,14 @@
 
 This project proposes a lightweight, cross-platform video conferencing and synchronized watch-party app built for minimal RAM and CPU usage. It enforces a host-controlled single-presenter lock so only one authorized user can stream at a time, either from their local device or by pasting and dragging video links like YouTube into a shared embedded frame alongside participant tiles. Before or during a session, hosts can toggle auto-sync, a one-click Sync-to-Host button, per-user sync status badges, and an audio-only low-data mode to keep weak connections smooth. Additional features include a watch queue, voice ducking, timestamped chat with light reactions, pause-for-all, mute-all, room locking with knock-to-join, and cinema mode. Built with Svelte 5 and Tauri 2 for Linux, Windows, Android, and browsers, paired with a fast, low-memory Go WebSocket backend and WebRTC, the app delivers efficient real-time streaming everywhere.
 
-## Live App & Downloads (`v1.1.0`)
+## Live Web App
 
-🌐 **Web App (instant, no install):** **[https://syncorx.onrender.com](https://syncorx.onrender.com)**  
-📦 **Latest Release:** **[SyncorX v1.1.0](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/latest)**
+🌐 **Open SyncorX:** **[https://syncorx.onrender.com](https://syncorx.onrender.com)**
 
-| Platform | Download | Notes |
-| :--- | :--- | :--- |
-| **Web / PWA** | [Open SyncorX](https://syncorx.onrender.com) | Works in any modern browser; installable as a PWA |
-| **Linux** | [`SyncorX_0.1.0_amd64.AppImage`](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/download/v1.1.0/SyncorX_0.1.0_amd64.AppImage) (~78 MB) · [`SyncorX_0.1.0_amd64.deb`](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/download/v1.1.0/SyncorX_0.1.0_amd64.deb) (~3.0 MB) | Run `chmod +x SyncorX_*.AppImage` or `sudo apt install ./SyncorX_*.deb` |
-| **Windows** | [`SyncorX_0.1.0_x64-setup.exe`](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/download/v1.1.0/SyncorX_0.1.0_x64-setup.exe) (~1.9 MB) · [`SyncorX_0.1.0_x64_en-US.msi`](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/download/v1.1.0/SyncorX_0.1.0_x64_en-US.msi) (~2.8 MB) | Unsigned build — if SmartScreen appears, click **More info → Run anyway** |
-| **Android** | [`SyncorX_0.1.0.apk`](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/download/v1.1.0/SyncorX_0.1.0.apk) (~118 MB, arm64) | Enable **Install unknown apps** once when installing |
+Works directly in modern desktop and mobile browsers (Chrome, Edge, Brave, Firefox, Safari) — no installer needed.
 
-> **Server connection:** Desktop & Android apps connect to `https://syncorx.onrender.com` by default — you can switch to your own self-hosted server anytime via the **Settings (⚙️)** icon on the home screen.  
 > **Note:** The live server runs on Render's free tier, so it sleeps after 15 minutes of inactivity and may take **1–2 minutes** to wake up on the first visit.
+> **Tip:** SyncorX is currently web-only while native desktop/mobile wrappers are paused — you can still install it straight to your home screen/desktop from your browser menu (*Install app* / *Add to Home Screen*) over HTTPS.
 
 ## Documentation
 
