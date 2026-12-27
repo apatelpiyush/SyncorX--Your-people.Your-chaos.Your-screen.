@@ -39,3 +39,5 @@ Disallow: /
 User-agent: *
 Disallow: /api/
 Disallow: /ws
+
+Sitemap: https://syncorx.onrender.com/sitemap.xml

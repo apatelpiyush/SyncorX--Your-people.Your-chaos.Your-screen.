@@ -1,0 +1,20 @@
+# SyncorX
+
+> Lightweight watch-party and video conferencing web & desktop app ("Your people. Your chaos. Your screen.") built with Svelte 5, Go WebSockets, WebRTC, and Tauri 2.
+
+## Overview
+- Live app: https://syncorx.onrender.com/
+- Source & docs: https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen.
+- License: Personal Use & Non-Modification License (see LICENSE)
+
+## Key Features
+- Strict single-presenter stream lock (only one authorized user controls media/queue at a time).
+- Synced playback for YouTube, YouTube Music, Vimeo, direct video/audio URLs, local video/music files, and screen sharing.
+- Host controls: Auto-Sync toggle, Sync-to-Host button, per-user status badges, Audio-Only / Low-Data mode, Lock Room (Knock-to-Join), Pause All, Mute All, Kick / Remove User.
+- Privacy & access: default Privacy URL only mode, owner-only sharing, 5-minute & Max-N-user expiring invite links, optional room passwords, persistent ownership, 30-minute auto-expiry.
+- Collaboration: L-shaped video grid, Raise Hand, group chat with clickable mm:ss timestamps, isolated 1-to-1 DMs, 10 MB disk-backed file uploads, room scheduling (.ics + Google Calendar).
+- Cross-platform: Browser/PWA plus Tauri 2 desktop (Linux, Windows) and Android builds.
+
+## Technical Notes
+- Ephemeral in-memory Go backend (~19 MB RSS, no SQL/NoSQL database).
+- Peer-to-peer WebRTC mesh (DTLS-SRTP encrypted media, max 20 users per room; recommended 6–10 with cameras ON).
