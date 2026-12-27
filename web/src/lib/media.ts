@@ -16,8 +16,14 @@ export function parseMediaUrl(raw: string): ParsedMedia | null {
 
   let parsed: URL;
   try {
-    parsed = new URL(input.startsWith('http') ? input : `https://${input}`);
+    const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input) ? input : `https://${input}`;
+    parsed = new URL(candidate);
   } catch {
+    return null;
+  }
+
+  // Block dangerous schemes (javascript:, data:, vbscript:, file:, etc.) explicitly.
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return null;
   }
 

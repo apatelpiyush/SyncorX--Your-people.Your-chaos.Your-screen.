@@ -269,6 +269,39 @@
       ]
     },
     {
+      title: 'Kick / Remove User',
+      category: 'Host Controls',
+      where: 'Side Panel → People tab (Remove icon)',
+      summary: 'Remove a participant immediately — their session token is invalidated so refreshing cannot bring them back.',
+      steps: [
+        'Open Side Panel → People tab (owner only).',
+        'Click the small Remove User icon next to the participant you want to remove.',
+        'To block them permanently from re-entering via a forwarded link, enable Lock Room (Knock to Join) or generate a limited/5-min invite link.'
+      ]
+    },
+    {
+      title: '5-Min & Max-N-User Invite Links',
+      category: 'Privacy & Install',
+      where: 'Room Top Bar → Invite button',
+      summary: 'Create temporary or limited-use links so forwarded invites expire automatically.',
+      steps: [
+        'As the room owner, click Invite in the room top bar.',
+        'Choose Standard link, 5 min only, or Max N users (1–50).',
+        'Click Copy Link — wrong passwords or denied knocks never consume a user slot.',
+        'Guests never receive your invite link or room code inside the room.'
+      ]
+    },
+    {
+      title: 'Live Connection Dot & Server Settings',
+      category: 'Privacy & Install',
+      where: 'Room Top Bar Dot / Home Gear Icon',
+      summary: 'Check real-time latency inside a call, or point standalone PC/Android apps to your server URL.',
+      steps: [
+        'Inside a room, the small dot in the top bar shows WebSocket ping: Green (<120 ms), Yellow (120–300 ms), Red (300+ ms).',
+        'On standalone Desktop or Android apps, click the Settings gear icon in the home top bar to enter or reset your SyncorX HTTPS server URL.'
+      ]
+    },
+    {
       title: 'Invite Mode (Privacy URL vs Code + Link)',
       category: 'Privacy & Install',
       where: 'Home → Create/Schedule → Invite Mode',

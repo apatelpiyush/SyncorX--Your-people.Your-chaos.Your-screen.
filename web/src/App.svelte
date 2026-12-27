@@ -22,7 +22,7 @@
   import Lobby from './components/Lobby.svelte';
   import Stage from './components/Stage.svelte';
   import SidePanel from './components/SidePanel.svelte';
-  import { SyncClient, resolveWsUrl } from './lib/ws';
+  import { SyncClient, getDefaultServerUrl, resolveApiUrl, resolveWsUrl } from './lib/ws';
   import { RtcManager } from './lib/rtc';
   import { isAudioFileName, parseMediaUrl } from './lib/media';
   import type {
@@ -42,8 +42,8 @@
 
   let view = $state<ViewMode>('lobby');
   let pendingAction = $state<
-    | { kind: 'create'; args: { name: string; roomName: string; serverUrl: string; scheduledFor: number; options: RoomOptions } }
-    | { kind: 'join'; args: { name: string; inviteToken: string; roomId: string; ownerToken: string; memberToken?: string; serverUrl: string; lowData: boolean } }
+    | { kind: 'create'; args: { name: string; roomName: string; password?: string; serverUrl: string; scheduledFor: number; options: RoomOptions } }
+    | { kind: 'join'; args: { name: string; inviteToken: string; roomId: string; ownerToken: string; memberToken?: string; password?: string; serverUrl: string; lowData: boolean } }
     | null
   >(null);
   let preflightMicOn = $state(false);
@@ -83,6 +83,11 @@
   let copiedInvite = $state(false);
   let copiedCode = $state(false);
   let showShareModal = $state(false);
+  let shareLinkMode = $state<'default' | '5m' | 'limit'>('default');
+  let shareMaxUses = $state(2);
+  let shareGenerating = $state(false);
+  let generatedShareUrl = $state('');
+  let generatedShareNote = $state('');
   let showExitConfirm = $state(false);
 
   $effect(() => {
@@ -115,7 +120,7 @@
   let reconnecting = false;
   let reconnectAttempt = 0;
   let reconnectTimer: number | null = null;
-  let activeServerUrl = '';
+  let activeServerUrl = getDefaultServerUrl();
   let lastDisplayName = '';
   let lastInviteToken = '';
 
@@ -511,18 +516,24 @@
     });
 
     ws.on('chat_message', (msg: ChatMessage) => {
-      messages = [...messages.slice(-199), msg];
+      const normalized = msg.attachment
+        ? { ...msg, attachment: { ...msg.attachment, url: resolveApiUrl(activeServerUrl, msg.attachment.url) } }
+        : msg;
+      messages = [...messages.slice(-199), normalized];
       if (!msg.system && msg.senderId !== selfId) {
         unreadGroup += 1;
       }
     });
 
     ws.on('dm_message', (dm: DirectMessage) => {
+      const normalized = dm.attachment
+        ? { ...dm, attachment: { ...dm.attachment, url: resolveApiUrl(activeServerUrl, dm.attachment.url) } }
+        : dm;
       const otherId = dm.senderId === selfId ? dm.toId : dm.senderId;
       const list = directMessages[otherId] ?? [];
       directMessages = {
         ...directMessages,
-        [otherId]: [...list.slice(-199), dm]
+        [otherId]: [...list.slice(-199), normalized]
       };
       if (dm.senderId !== selfId) {
         unreadDms = { ...unreadDms, [otherId]: (unreadDms[otherId] ?? 0) + 1 };
@@ -571,9 +582,42 @@
       history.replaceState(null, '', u.toString());
     });
 
+    ws.on('invite_created', async (payload: { inviteToken: string; expiresAt: number; maxUses: number }) => {
+      shareGenerating = false;
+      const u = new URL(location.href);
+      u.searchParams.delete('room');
+      u.searchParams.set('i', payload.inviteToken);
+      const link = u.toString();
+      generatedShareUrl = link;
+      if (payload.expiresAt > 0 && payload.maxUses > 0) {
+        generatedShareNote = `Expires in 5 min · max ${payload.maxUses} user${payload.maxUses === 1 ? '' : 's'}`;
+      } else if (payload.expiresAt > 0) {
+        generatedShareNote = 'Expires in 5 minutes';
+      } else if (payload.maxUses > 0) {
+        generatedShareNote = `Valid for ${payload.maxUses} user${payload.maxUses === 1 ? '' : 's'}`;
+      } else {
+        generatedShareNote = 'No expiry or user limit';
+      }
+      try {
+        await navigator.clipboard.writeText(link);
+        copiedInvite = true;
+        showToast('Link copied');
+        window.setTimeout(() => (copiedInvite = false), 1800);
+      } catch {
+        showToast('Link ready — tap Copy');
+      }
+    });
+
     ws.on('error', (payload: { code?: string; message?: string }) => {
+      shareGenerating = false;
       if (payload.code === 'room_not_found') {
         sessionStorage.removeItem('syncorx_member');
+      }
+      if (payload.code === 'password_required' || payload.code === 'wrong_password') {
+        if (lastInviteToken && !initialInviteToken) {
+          initialInviteToken = lastInviteToken;
+        }
+        view = 'lobby';
       }
       error = payload.message || 'Something went wrong.';
       busy = false;
@@ -626,7 +670,7 @@
     bindWsHandlers();
 
     // Load dynamic STUN/TURN configuration from backend env vars (zero hardcoded secrets).
-    fetch('/api/config')
+    fetch(resolveApiUrl(initialServerUrl || activeServerUrl, '/api/config'))
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
         if (cfg?.iceServers) rtc.setIceServers(cfg.iceServers);
@@ -672,14 +716,44 @@
       initialInviteToken = inv;
       const savedName = localStorage.getItem('syncorx_name')?.trim() || 'Guest';
       const savedOwnerToken = localStorage.getItem(`syncorx_owner_${inv}`) || '';
-      handleJoin({
-        name: savedName,
-        inviteToken: inv,
-        roomId: '',
-        ownerToken: savedOwnerToken,
-        serverUrl: srv,
-        lowData: false
-      });
+      if (savedOwnerToken) {
+        handleJoin({
+          name: savedName,
+          inviteToken: inv,
+          roomId: '',
+          ownerToken: savedOwnerToken,
+          serverUrl: srv,
+          lowData: false
+        });
+      } else {
+        // Check if this room requires a password before jumping straight into preflight.
+        fetch(resolveApiUrl(srv || activeServerUrl, `/api/invite/${encodeURIComponent(inv)}`))
+          .then((r) => (r.ok ? r.json() : null))
+          .then((info) => {
+            if (info?.hasPassword) {
+              view = 'lobby';
+              return;
+            }
+            handleJoin({
+              name: savedName,
+              inviteToken: inv,
+              roomId: '',
+              ownerToken: '',
+              serverUrl: srv,
+              lowData: false
+            });
+          })
+          .catch(() => {
+            handleJoin({
+              name: savedName,
+              inviteToken: inv,
+              roomId: '',
+              ownerToken: '',
+              serverUrl: srv,
+              lowData: false
+            });
+          });
+      }
     }
 
     return () => {
@@ -735,6 +809,7 @@
   function handleCreate(args: {
     name: string;
     roomName: string;
+    password?: string;
     serverUrl: string;
     scheduledFor: number;
     options: RoomOptions;
@@ -753,10 +828,16 @@
     roomId: string;
     ownerToken: string;
     memberToken?: string;
+    password?: string;
     serverUrl: string;
     lowData: boolean;
   }) {
     // First ask user ONLY for Microphone & Camera (on/off) before entering.
+    if (args.inviteToken) {
+      initialInviteToken = args.inviteToken;
+    } else if (args.roomId) {
+      initialInviteToken = args.roomId;
+    }
     pendingAction = { kind: 'join', args };
     preflightMicOn = false;
     preflightCamOn = !args.lowData && false;
@@ -784,6 +865,7 @@
         ws.send('create_room', {
           name: action.args.name,
           roomName: action.args.roomName,
+          password: action.args.password ?? '',
           scheduledFor: action.args.scheduledFor,
           options: action.args.options
         });
@@ -799,6 +881,7 @@
           roomId: action.args.roomId,
           ownerToken: action.args.ownerToken,
           memberToken: action.args.memberToken ?? '',
+          password: action.args.password ?? '',
           name: action.args.name,
           lowData: action.args.lowData
         });
@@ -822,6 +905,7 @@
     }
     showExitConfirm = false;
     showShareModal = false;
+    initialInviteToken = '';
     memberToken = '';
     try {
       sessionStorage.removeItem('syncorx_member');
@@ -911,7 +995,7 @@
     const fd = new FormData();
     fd.append('file', file);
     try {
-      const res = await fetch('/api/upload', {
+      const res = await fetch(resolveApiUrl(activeServerUrl, '/api/upload'), {
         method: 'POST',
         headers: { 'X-Member-Token': token },
         body: fd
@@ -943,11 +1027,34 @@
 
   function handleInviteClick() {
     if (!room || !isHost || !room.inviteToken) return;
-    if (room.options.inviteMode === 'code_and_link' && room.roomCode) {
-      showShareModal = true;
+    generatedShareUrl = '';
+    generatedShareNote = '';
+    shareGenerating = false;
+    showShareModal = true;
+  }
+
+  function generateAndCopyInvite() {
+    if (!room || !isHost || !room.inviteToken) return;
+    if (shareLinkMode === 'default') {
+      copyInviteLink();
       return;
     }
-    copyInviteLink();
+    shareGenerating = true;
+    const ttlMinutes = shareLinkMode === '5m' ? 5 : 0;
+    const maxUses = shareLinkMode === 'limit' ? Math.max(1, Math.min(50, Math.floor(shareMaxUses) || 1)) : 0;
+    ws.send('create_invite', { ttlMinutes, maxUses });
+  }
+
+  async function copyGeneratedUrl() {
+    if (!generatedShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(generatedShareUrl);
+      copiedInvite = true;
+      showToast('Link copied');
+      window.setTimeout(() => (copiedInvite = false), 1800);
+    } catch {
+      showToast('Could not copy link');
+    }
   }
 
   async function copyInviteLink() {
@@ -1553,21 +1660,75 @@
       </div>
     {/if}
 
-    {#if showShareModal && isHost && room.roomCode}
+    {#if showShareModal && isHost}
       <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Share room">
-        <div class="modal-card">
+        <div class="modal-card share-modal">
           <h3>Share Room</h3>
-          <p>Invite friends using the link or the 6-character code below.</p>
-          <div class="share-code-box">
-            <span class="share-code">{room.roomCode}</span>
-            <button class="btn btn-sm" type="button" onclick={copyRoomCode}>
-              {#if copiedCode}<Check size={13} /> Copied{:else}<Copy size={13} /> Copy Code{/if}
+          <p>Choose how long your invite link stays valid before copying.</p>
+
+          {#if room.roomCode}
+            <div class="share-code-box">
+              <span class="share-code">{room.roomCode}</span>
+              <button class="btn btn-sm" type="button" onclick={copyRoomCode}>
+                {#if copiedCode}<Check size={13} /> Copied{:else}<Copy size={13} /> Copy Code{/if}
+              </button>
+            </div>
+          {/if}
+
+          <div class="share-opts">
+            <button
+              type="button"
+              class="share-opt"
+              class:on={shareLinkMode === 'default'}
+              onclick={() => { shareLinkMode = 'default'; generatedShareUrl = ''; }}
+            >
+              Standard link
+            </button>
+            <button
+              type="button"
+              class="share-opt"
+              class:on={shareLinkMode === '5m'}
+              onclick={() => { shareLinkMode = '5m'; generatedShareUrl = ''; }}
+            >
+              5 min only
+            </button>
+            <button
+              type="button"
+              class="share-opt"
+              class:on={shareLinkMode === 'limit'}
+              onclick={() => { shareLinkMode = 'limit'; generatedShareUrl = ''; }}
+            >
+              Max N users
             </button>
           </div>
+
+          {#if shareLinkMode === 'limit'}
+            <label class="share-limit-row">
+              <span>Allow up to</span>
+              <input type="number" min="1" max="50" bind:value={shareMaxUses} />
+              <span>user{shareMaxUses === 1 ? '' : 's'}</span>
+            </label>
+          {/if}
+
+          {#if generatedShareUrl}
+            <div class="share-result">
+              <span class="share-note">{generatedShareNote}</span>
+              <button class="btn btn-sm" type="button" onclick={copyGeneratedUrl}>
+                {#if copiedInvite}<Check size={13} /> Copied{:else}<Copy size={13} /> Copy{/if}
+              </button>
+            </div>
+          {/if}
+
           <div class="modal-actions">
             <button class="btn" type="button" onclick={() => (showShareModal = false)}>Close</button>
-            <button class="btn btn-primary" type="button" onclick={copyInviteLink}>
-              {#if copiedInvite}<Check size={13} /> Copied{:else}<Copy size={13} /> Copy Link{/if}
+            <button class="btn btn-primary" type="button" disabled={shareGenerating} onclick={generateAndCopyInvite}>
+              {#if shareGenerating}
+                Creating...
+              {:else if copiedInvite}
+                <Check size={13} /> Link copied
+              {:else}
+                <Copy size={13} /> Copy Link
+              {/if}
             </button>
           </div>
         </div>
@@ -2053,6 +2214,71 @@
     letter-spacing: 0.16em;
     font-variant-numeric: tabular-nums;
     color: var(--accent);
+  }
+
+  .share-opts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .share-opt {
+    padding: 8px 6px;
+    font-size: 12px;
+    font-weight: 700;
+    border: var(--border-width) solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+
+  .share-opt:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .share-opt.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .share-limit-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-dim);
+    margin-bottom: 12px;
+  }
+
+  .share-limit-row input {
+    width: 72px;
+    padding: 5px 8px;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: center;
+    background: var(--bg-card);
+    color: var(--text);
+    border: var(--border-width) solid var(--border-strong);
+  }
+
+  .share-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 14px;
+    background: var(--bg-card);
+    border: var(--border-width) solid var(--border-strong);
+    font-size: 12px;
+  }
+
+  .share-note {
+    color: var(--text-dim);
+    font-weight: 600;
   }
 
   .modal-actions {

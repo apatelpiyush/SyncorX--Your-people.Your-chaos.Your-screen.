@@ -13,18 +13,24 @@ const (
 	pongWait       = 90 * time.Second // Forgiving for backgrounded mobile tabs
 	pingPeriod     = 30 * time.Second
 	maxMessageSize = 64 * 1024 // 64 KB
+	maxMsgPerSec   = 45
 )
 
 // Client wraps one WebSocket connection with buffered non-blocking writes.
 type Client struct {
-	id          string
-	memberToken string
-	hub         *Hub
+	id               string
+	ip               string
+	memberToken      string // stored hashed (SHA-256) to match hub/room maps
+	knockInviteToken string
+	hub              *Hub
 	conn        *websocket.Conn
 	send        chan []byte
 	room        *Room
 	knockRoom   *Room
 	info        PeerInfo
+	msgCount    int
+	msgWindow   time.Time
+	onClose     func()
 }
 
 func newClient(hub *Hub, conn *websocket.Conn) *Client {
@@ -57,6 +63,9 @@ func (c *Client) sendJSON(msgType string, payload any) {
 func (c *Client) readPump() {
 	defer func() {
 		c.hub.leave(c)
+		if c.onClose != nil {
+			c.onClose()
+		}
 		_ = c.conn.Close()
 	}()
 
@@ -70,6 +79,16 @@ func (c *Client) readPump() {
 		_, raw, err := c.conn.ReadMessage()
 		if err != nil {
 			break
+		}
+		// Simple per-client sliding window rate limit to prevent WS message flooding.
+		now := time.Now()
+		if now.Sub(c.msgWindow) >= time.Second {
+			c.msgWindow = now
+			c.msgCount = 0
+		}
+		c.msgCount++
+		if c.msgCount > maxMsgPerSec {
+			continue
 		}
 		var env Envelope
 		if err := json.Unmarshal(raw, &env); err != nil {
@@ -150,6 +169,10 @@ func (c *Client) dispatch(env Envelope) {
 		if json.Unmarshal(env.Payload, &req) == nil {
 			c.hub.kickPeer(c, req.PeerID)
 		}
+	case "create_invite":
+		var req createInvitePayload
+		_ = json.Unmarshal(env.Payload, &req)
+		c.hub.createInviteLink(c, req)
 	case "start_room":
 		c.hub.startRoom(c)
 	case "set_options":

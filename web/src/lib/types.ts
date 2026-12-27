@@ -54,6 +54,7 @@ export interface RoomSnapshot {
   name: string;
   ownerName: string;
   ownerAway: boolean;
+  hasPassword?: boolean;
   scheduledFor: number;
   hostId: string;
   presenterId: string;

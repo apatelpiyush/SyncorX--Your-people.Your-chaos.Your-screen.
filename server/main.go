@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"math/big"
-	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -24,12 +23,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+var allowedOrigins = map[string]bool{}
+
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
 	CheckOrigin: func(r *http.Request) bool {
-		// Allow browsers and Tauri WebViews connecting from LAN/localhost/deployed origins.
-		return true
+		return isOriginAllowed(r, allowedOrigins)
 	},
 }
 
@@ -38,6 +38,13 @@ func main() {
 	staticDir := flag.String("static", envOrDefault("SYNCORX_STATIC", detectStaticDir()), "Static frontend directory")
 	useTLS := flag.Bool("tls", envOrDefault("SYNCORX_TLS", "") == "1", "Enable built-in self-signed HTTPS for LAN camera/mic testing")
 	flag.Parse()
+
+	allowedOrigins = parseAllowedOrigins()
+	codeLimiter := newIPRateLimiter(15, time.Minute)
+	inviteLimiter := newIPRateLimiter(30, time.Minute)
+	uploadLimiter := newIPRateLimiter(20, time.Minute)
+	wsLimiter := newIPRateLimiter(40, time.Minute)
+	wsConns := newIPConnTracker(20)
 
 	hub := newHub()
 	defer hub.close()
@@ -68,8 +75,12 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/invite/", func(w http.ResponseWriter, r *http.Request) {
+		if !inviteLimiter.allow(clientIP(r)) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate_limited"})
+			return
+		}
 		token := strings.TrimPrefix(r.URL.Path, "/api/invite/")
-		if token == "" || strings.Contains(token, "/") {
+		if token == "" || strings.Contains(token, "/") || len(token) > 128 {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 			return
 		}
@@ -82,8 +93,12 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/code/", func(w http.ResponseWriter, r *http.Request) {
+		if !codeLimiter.allow(clientIP(r)) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate_limited"})
+			return
+		}
 		code := strings.TrimPrefix(r.URL.Path, "/api/code/")
-		if code == "" || strings.Contains(code, "/") {
+		if code == "" || strings.Contains(code, "/") || len(code) > 16 {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 			return
 		}
@@ -95,12 +110,41 @@ func main() {
 		writeJSON(w, http.StatusOK, info)
 	})
 
+	// Check invite validity & room password BEFORE leaving Lobby for the Mic/Video preflight screen.
+	mux.HandleFunc("/api/verify-password", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var req struct {
+			InviteToken string `json:"inviteToken"`
+			RoomID      string `json:"roomId"`
+			OwnerToken  string `json:"ownerToken"`
+			Password    string `json:"password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid request."})
+			return
+		}
+		status, errMsg := hub.verifyRoomPassword(clientIP(r), req.InviteToken, req.RoomID, req.OwnerToken, req.Password)
+		if status != http.StatusOK {
+			writeJSON(w, status, map[string]any{"error": errMsg})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
 	uploadDir := filepath.Join(os.TempDir(), "syncorx-uploads")
 	_ = os.MkdirAll(uploadDir, 0o700)
 
 	mux.HandleFunc("/api/upload", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+			return
+		}
+		if !uploadLimiter.allow(clientIP(r)) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "Too many uploads. Please wait a moment."})
 			return
 		}
 		memberToken := r.Header.Get("X-Member-Token")
@@ -130,6 +174,15 @@ func main() {
 			return
 		}
 
+		// Sniff actual magic bytes instead of trusting client Content-Type header.
+		sniffBuf := make([]byte, 512)
+		nSniff, _ := io.ReadFull(file, sniffBuf)
+		sniffedType := http.DetectContentType(sniffBuf[:nSniff])
+		// Normalize charset suffix (e.g. "text/plain; charset=utf-8").
+		if semi := strings.Index(sniffedType, ";"); semi > 0 {
+			sniffedType = strings.TrimSpace(sniffedType[:semi])
+		}
+
 		fileID := randomToken(16)
 		diskPath := filepath.Join(uploadDir, fileID)
 		dst, err := os.OpenFile(diskPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -137,7 +190,17 @@ func main() {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "Upload failed."})
 			return
 		}
-		written, err := io.Copy(dst, io.LimitReader(file, maxUploadBytes+1))
+		var written int64
+		if nSniff > 0 {
+			wn, werr := dst.Write(sniffBuf[:nSniff])
+			written += int64(wn)
+			err = werr
+		}
+		if err == nil {
+			rest, copyErr := io.Copy(dst, io.LimitReader(file, maxUploadBytes-written+1))
+			written += rest
+			err = copyErr
+		}
 		_ = dst.Close()
 		if err != nil || written > maxUploadBytes {
 			_ = os.Remove(diskPath)
@@ -145,35 +208,25 @@ func main() {
 			return
 		}
 
-		cleanName := filepath.Base(strings.TrimSpace(header.Filename))
-		if cleanName == "" || cleanName == "." {
-			cleanName = "file"
-		}
-		if len(cleanName) > 80 {
-			cleanName = cleanName[:80]
-		}
-		mType := header.Header.Get("Content-Type")
-		if mType == "" {
-			mType = mime.TypeByExtension(filepath.Ext(cleanName))
-		}
-		if mType == "" {
-			mType = "application/octet-stream"
-		}
-
+		cleanName := sanitizeFilename(header.Filename)
 		att := ChatAttachment{
 			ID:       fileID,
 			Name:     cleanName,
-			MimeType: mType,
+			MimeType: sniffedType,
 			Size:     written,
 			URL:      "/api/files/" + fileID,
 		}
-		hub.registerUpload(room.id, att, diskPath)
+		if !hub.registerUpload(room.id, att, diskPath) {
+			_ = os.Remove(diskPath)
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "Room upload limit reached (50 MB / 15 files)."})
+			return
+		}
 		writeJSON(w, http.StatusOK, att)
 	})
 
 	mux.HandleFunc("/api/files/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/api/files/")
-		if id == "" || strings.Contains(id, "/") {
+		if id == "" || strings.Contains(id, "/") || len(id) > 64 {
 			http.NotFound(w, r)
 			return
 		}
@@ -189,17 +242,34 @@ func main() {
 		case "image/png", "image/jpeg", "image/webp", "image/gif":
 			disposition = "inline"
 		}
-		safeName := strings.ReplaceAll(up.meta.Name, `"`, "")
+		safeName := sanitizeFilename(up.meta.Name)
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename="%s"`, disposition, safeName))
 		http.ServeFile(w, r, up.diskPath)
 	})
 
+	// Never let unknown /api/* paths fall through to index.html.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+	})
+
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		ip := clientIP(r)
+		if !wsLimiter.allow(ip) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate_limited"})
+			return
+		}
+		if !wsConns.acquire(ip) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too_many_connections"})
+			return
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
+			wsConns.release(ip)
 			return
 		}
 		c := newClient(hub, conn)
+		c.ip = ip
+		c.onClose = func() { wsConns.release(ip) }
 		go c.writePump()
 		go c.readPump()
 	})
@@ -222,8 +292,10 @@ func main() {
 
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           withCORS(mux),
+		Handler:           withSecurity(mux, allowedOrigins),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	if *useTLS {
@@ -294,12 +366,28 @@ func generateSelfSignedCert() (tls.Certificate, error) {
 	}, nil
 }
 
-func withCORS(next http.Handler) http.Handler {
+func withSecurity(next http.Handler, allowlist map[string]bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Member-Token")
+		// Baseline browser hardening headers
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://*.ytimg.com https://*.vimeocdn.com; media-src 'self' blob: https: http:; connect-src 'self' ws: wss: https://www.youtube.com https://vimeo.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+
+		// Restrictive CORS: echo Origin only when same-origin or explicitly allowlisted.
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" && isOriginAllowed(r, allowlist) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Member-Token")
+		}
 		if r.Method == http.MethodOptions {
+			if origin != "" && !isOriginAllowed(r, allowlist) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

@@ -27,7 +27,7 @@ func TestRoomAutoExpiryPurgesEverything(t *testing.T) {
 		emptySince:   nowMs() - 29*60*1000,
 	}
 	h.rooms[r.id] = r
-	h.invites[r.inviteToken] = r
+	h.invites[r.inviteToken] = &InviteLink{Token: r.inviteToken, Room: r, IsDefault: true}
 	h.members["mem_abc"] = r
 	h.uploads["file_1"] = &storedUpload{
 		meta:      ChatAttachment{ID: "file_1", Name: "test.txt"},
@@ -72,7 +72,7 @@ func TestRoomAutoExpiryPurgesEverything(t *testing.T) {
 		emptySince:   nowMs() - 60*60*1000,
 	}
 	h.rooms[sr.id] = sr
-	h.invites[sr.inviteToken] = sr
+	h.invites[sr.inviteToken] = &InviteLink{Token: sr.inviteToken, Room: sr, IsDefault: true}
 
 	h.cleanupStaleRooms()
 	if _, ok := h.rooms["SCH999"]; !ok {

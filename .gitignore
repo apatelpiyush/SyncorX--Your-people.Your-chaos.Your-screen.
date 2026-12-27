@@ -13,6 +13,7 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+.fuse_hidden*
 
 # Env
 .env
@@ -23,5 +24,12 @@ Thumbs.db
 *.test
 *.out
 
-# Tauri (later)
+# Tauri (desktop & Android builds)
 src-tauri/target/
+src-tauri/gen/
+src-tauri/icons/
+*.apk
+*.aab
+*.AppImage
+*.deb
+*.msi

@@ -128,6 +128,7 @@ type RoomSnapshot struct {
 	Name         string      `json:"name"`
 	OwnerName    string      `json:"ownerName"`
 	OwnerAway    bool        `json:"ownerAway"`
+	HasPassword  bool        `json:"hasPassword"`
 	ScheduledFor int64       `json:"scheduledFor"` // Unix ms; 0 means live now
 	HostID       string      `json:"hostId"`
 	PresenterID string      `json:"presenterId"`
@@ -142,6 +143,7 @@ type createRoomPayload struct {
 	Name         string      `json:"name"`
 	RoomID       string      `json:"roomId"`
 	RoomName     string      `json:"roomName"`
+	Password     string      `json:"password,omitempty"`
 	ScheduledFor int64       `json:"scheduledFor"`
 	Options      RoomOptions `json:"options"`
 }
@@ -151,8 +153,14 @@ type joinRoomPayload struct {
 	InviteToken string `json:"inviteToken"`
 	OwnerToken  string `json:"ownerToken"`
 	MemberToken string `json:"memberToken"`
+	Password    string `json:"password,omitempty"`
 	Name        string `json:"name"`
 	LowData     bool   `json:"lowData"`
+}
+
+type createInvitePayload struct {
+	TTLMinutes int `json:"ttlMinutes"` // 0 = never expires, 5 = 5 minutes
+	MaxUses    int `json:"maxUses"`    // 0 = unlimited, 1..50
 }
 
 type pingPayload struct {

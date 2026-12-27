@@ -3,10 +3,25 @@ import type { Envelope } from './types';
 type Handler = (payload: any) => void;
 
 /**
+ * Returns saved custom server URL, else build-time VITE_SERVER_URL (for standalone Tauri apps),
+ * else empty string (same-origin on the web).
+ */
+export function getDefaultServerUrl(): string {
+  try {
+    const saved = localStorage.getItem('syncorx_server_url')?.trim();
+    if (saved) return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  const envUrl = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
+  return envUrl ? envUrl.replace(/\/+$/, '') : '';
+}
+
+/**
  * Resolve the WebSocket endpoint from current page or a custom server URL (for Tauri/LAN).
  */
 export function resolveWsUrl(customServer?: string): string {
-  const base = (customServer ?? '').trim();
+  const base = (customServer ?? '').trim() || getDefaultServerUrl();
   if (base) {
     const cleaned = base.replace(/\/+$/, '');
     if (cleaned.startsWith('ws://') || cleaned.startsWith('wss://')) {
@@ -21,7 +36,8 @@ export function resolveWsUrl(customServer?: string): string {
 }
 
 export function resolveApiUrl(customServer: string, path: string): string {
-  const base = customServer.trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = (customServer.trim() || getDefaultServerUrl()).replace(/\/+$/, '');
   if (!base) return path;
   if (base.startsWith('ws://')) return `http://${base.slice(5)}${path}`;
   if (base.startsWith('wss://')) return `https://${base.slice(6)}${path}`;

@@ -1,5 +1,39 @@
 # Replace with your real domain pointing to your server IP.
 # Caddy automatically issues & renews trusted HTTPS certificates and proxies WebSockets.
+#
+# Edge / distributed /ws rate limiting (recommended in production):
+#   - Easiest & free: Put Cloudflare (orange-cloud proxy) in front and add a WAF Rate Limiting rule
+#     on path "/ws" and "/api/verify-password" (e.g. 20 req / 10s per IP -> Block 1 min).
+#   - Or build Caddy with the optional "caddy-ratelimit" plugin (mholt/caddy-ratelimit) and enable
+#     the commented rate_limit block below.
 syncorx.yourdomain.com {
-    reverse_proxy 127.0.0.1:8080
+    encode gzip zstd
+
+    # Guard against oversized bodies before they even reach Go (10 MB upload + multipart overhead).
+    request_body {
+        max_size 12MB
+    }
+
+    # Additional HTTPS-only transport hardening (safe once domain has real TLS).
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    # Optional (requires caddy-ratelimit module):
+    # rate_limit {
+    #     zone ws_zone {
+    #         key {remote_host}
+    #         events 20
+    #         window 10s
+    #         match {
+    #             path /ws /api/verify-password /api/code/*
+    #         }
+    #     }
+    # }
+
+    reverse_proxy 127.0.0.1:8080 {
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
 }

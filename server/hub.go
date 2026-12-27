@@ -15,12 +15,34 @@ import (
 )
 
 const (
-	roomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-	roomCodeLen      = 6
-	emptyRoomTTLMs   = 30 * 60 * 1000   // Auto-delete any room empty for 30 min after start time
-	maxUploadBytes   = 10 * 1024 * 1024 // 10 MB per chat attachment (disk-backed, zero RAM bloat)
-	uploadTTLMs      = 2 * 60 * 60 * 1000
+	roomCodeAlphabet      = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	roomCodeLen           = 6
+	emptyRoomTTLMs        = 30 * 60 * 1000   // Auto-delete any room empty for 30 min after start time
+	maxScheduleAheadMs    = 30 * 24 * 60 * 60 * 1000 // Max 30 days in the future
+	maxRooms              = 200
+	maxPeersPerRoom       = 20
+	maxKnocksPerRoom      = 25
+	maxNameLen            = 28
+	maxRoomNameLen        = 48
+	maxUploadBytes        = 10 * 1024 * 1024 // 10 MB per chat attachment (disk-backed, zero RAM bloat)
+	maxUploadsPerRoom     = 15
+	maxUploadBytesPerRoom = 50 * 1024 * 1024  // 50 MB total active uploads per room
+	maxGlobalUploadBytes  = 500 * 1024 * 1024 // 500 MB global disk cap across all rooms
+	maxRoomsPerIPPerMin   = 3
+	maxCustomInvitesRoom  = 25
+	maxInviteUses         = 50
+	uploadTTLMs           = 2 * 60 * 60 * 1000
 )
+
+// InviteLink supports default permanent links as well as owner-created expiring or N-user links.
+type InviteLink struct {
+	Token     string
+	Room      *Room
+	ExpiresAt int64 // Unix ms; 0 = no expiry
+	MaxUses   int   // 0 = unlimited
+	Uses      int
+	IsDefault bool
+}
 
 type storedUpload struct {
 	meta      ChatAttachment
@@ -46,7 +68,8 @@ var (
 type Room struct {
 	id           string // Internal room code (never exposed to clients)
 	inviteToken  string // Opaque random share token used in invite URLs
-	ownerToken   string // Secret token held only by the real room owner
+	ownerToken   string // Secret token held only by the real room owner (SHA-256 hashed)
+	passwordHash string // Optional salted iterated SHA-256 password hash
 	memberTokens map[string]bool
 	ownerName    string
 	ownerAway    bool
@@ -63,21 +86,25 @@ type Room struct {
 
 // Hub manages all active rooms in memory.
 type Hub struct {
-	mu      sync.RWMutex
-	rooms   map[string]*Room // keyed by internal room id
-	invites map[string]*Room // keyed by opaque inviteToken
-	members map[string]*Room // keyed by private per-tab memberToken (for reload/Desktop-site reconnect)
-	uploads map[string]*storedUpload
-	stop    chan struct{}
+	mu                sync.RWMutex
+	rooms             map[string]*Room       // keyed by internal room id
+	invites           map[string]*InviteLink // keyed by opaque inviteToken
+	members           map[string]*Room       // keyed by private per-tab memberToken (for reload/Desktop-site reconnect)
+	uploads           map[string]*storedUpload
+	createRoomLimiter *ipRateLimiter
+	passwordLimiter   *ipRateLimiter
+	stop              chan struct{}
 }
 
 func newHub() *Hub {
 	h := &Hub{
-		rooms:   make(map[string]*Room),
-		invites: make(map[string]*Room),
-		members: make(map[string]*Room),
-		uploads: make(map[string]*storedUpload),
-		stop:    make(chan struct{}),
+		rooms:             make(map[string]*Room),
+		invites:           make(map[string]*InviteLink),
+		members:           make(map[string]*Room),
+		uploads:           make(map[string]*storedUpload),
+		createRoomLimiter: newIPRateLimiter(maxRoomsPerIPPerMin, time.Minute),
+		passwordLimiter:   newIPRateLimiter(10, time.Minute),
+		stop:              make(chan struct{}),
 	}
 	go h.heartbeatLoop()
 	return h
@@ -138,6 +165,13 @@ func (h *Hub) cleanupStaleRooms() {
 			delete(h.uploads, fid)
 		}
 	}
+
+	// Expire temporary custom invite links past their TTL.
+	for tok, link := range h.invites {
+		if !link.IsDefault && link.ExpiresAt > 0 && ts >= link.ExpiresAt {
+			delete(h.invites, tok)
+		}
+	}
 }
 
 func (h *Hub) purgeRoomLocked(id string, r *Room, reason string) {
@@ -154,7 +188,11 @@ func (h *Hub) purgeRoomLocked(id string, r *Room, reason string) {
 			delete(h.uploads, fid)
 		}
 	}
-	delete(h.invites, r.inviteToken)
+	for tok, link := range h.invites {
+		if link.Room == r {
+			delete(h.invites, tok)
+		}
+	}
 	delete(h.rooms, id)
 }
 
@@ -241,6 +279,7 @@ func (r *Room) snapshotLocked(isOwner bool) RoomSnapshot {
 		Name:         r.name,
 		OwnerName:    r.ownerName,
 		OwnerAway:    r.ownerAway,
+		HasPassword:  r.passwordHash != "",
 		ScheduledFor: r.scheduledFor,
 		HostID:       r.hostID,
 		PresenterID:  r.presenterID,
@@ -268,20 +307,34 @@ func (r *Room) broadcastRoomUpdateLocked() {
 }
 
 func (h *Hub) createRoom(host *Client, req createRoomPayload) {
+	if host.ip != "" && !h.createRoomLimiter.allow(host.ip) {
+		host.sendJSON("error", map[string]any{
+			"code":    "rate_limited",
+			"message": "Too many rooms created recently. Please wait a minute.",
+		})
+		return
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if host.room != nil {
 		h.leaveLocked(host)
 	}
+	if len(h.rooms) >= maxRooms {
+		host.sendJSON("error", map[string]any{
+			"code":    "server_full",
+			"message": "Server room limit reached. Please try again shortly.",
+		})
+		return
+	}
 
-	roomID := normalizeRoomCode(req.RoomID)
-	if roomID == "" || h.rooms[roomID] != nil {
-		for {
-			roomID = generateRoomCode()
-			if h.rooms[roomID] == nil {
-				break
-			}
+	// Always generate room codes server-side to prevent predictable code squatting.
+	var roomID string
+	for {
+		roomID = generateRoomCode()
+		if h.rooms[roomID] == nil {
+			break
 		}
 	}
 
@@ -293,14 +346,10 @@ func (h *Hub) createRoom(host *Client, req createRoomPayload) {
 		}
 	}
 	ownerToken := randomToken(24)
+	ownerTokenHash := hashToken(ownerToken)
 	name := sanitizeName(req.Name)
 
-	roomName := strings.TrimSpace(req.RoomName)
-	if roomName == "" {
-		roomName = name + "'s Room"
-	} else if len(roomName) > 48 {
-		roomName = roomName[:48]
-	}
+	roomName := sanitizeText(req.RoomName, name+"'s Room", maxRoomNameLen, false)
 
 	host.info = PeerInfo{
 		ID:         host.id,
@@ -315,7 +364,7 @@ func (h *Hub) createRoom(host *Client, req createRoomPayload) {
 
 	scheduledFor := int64(0)
 	now := nowMs()
-	if req.ScheduledFor > now+10000 {
+	if req.ScheduledFor > now+10000 && req.ScheduledFor <= now+maxScheduleAheadMs {
 		scheduledFor = req.ScheduledFor
 	}
 
@@ -327,7 +376,8 @@ func (h *Hub) createRoom(host *Client, req createRoomPayload) {
 	r := &Room{
 		id:           roomID,
 		inviteToken:  inviteToken,
-		ownerToken:   ownerToken,
+		ownerToken:   ownerTokenHash,
+		passwordHash: hashPassword(req.Password),
 		memberTokens: make(map[string]bool),
 		ownerName:    name,
 		ownerAway:    false,
@@ -345,11 +395,12 @@ func (h *Hub) createRoom(host *Client, req createRoomPayload) {
 		knocks: make(map[string]*Client),
 	}
 	memberToken := randomToken(18)
-	r.memberTokens[memberToken] = true
-	host.memberToken = memberToken
+	memberHash := hashToken(memberToken)
+	r.memberTokens[memberHash] = true
+	host.memberToken = memberHash
 	h.rooms[roomID] = r
-	h.invites[inviteToken] = r
-	h.members[memberToken] = r
+	h.invites[inviteToken] = &InviteLink{Token: inviteToken, Room: r, IsDefault: true}
+	h.members[memberHash] = r
 	host.room = r
 	host.knockRoom = nil
 
@@ -367,25 +418,111 @@ func (h *Hub) createRoom(host *Client, req createRoomPayload) {
 	}
 }
 
-func (h *Hub) lookupRoomLocked(inviteToken, roomID, memberToken string) (*Room, bool, bool) {
-	if mt := strings.TrimSpace(memberToken); mt != "" {
-		if r, ok := h.members[mt]; ok {
-			return r, true, true
+func (h *Hub) createInviteLink(owner *Client, req createInvitePayload) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	r := owner.room
+	if r == nil || r.hostID == "" || r.hostID != owner.id {
+		return
+	}
+
+	customCount := 0
+	ts := nowMs()
+	for tok, link := range h.invites {
+		if link.Room != r || link.IsDefault {
+			continue
+		}
+		if (link.ExpiresAt > 0 && ts >= link.ExpiresAt) || (link.MaxUses > 0 && link.Uses >= link.MaxUses) {
+			delete(h.invites, tok)
+			continue
+		}
+		customCount++
+	}
+	if customCount >= maxCustomInvitesRoom {
+		owner.sendJSON("error", map[string]any{
+			"code":    "invite_limit",
+			"message": "Too many active invite links for this room.",
+		})
+		return
+	}
+
+	var expiresAt int64
+	if req.TTLMinutes > 0 {
+		ttl := req.TTLMinutes
+		if ttl > 60*24 {
+			ttl = 60 * 24
+		}
+		expiresAt = ts + int64(ttl)*60*1000
+	}
+	maxUses := req.MaxUses
+	if maxUses < 0 {
+		maxUses = 0
+	}
+	if maxUses > maxInviteUses {
+		maxUses = maxInviteUses
+	}
+
+	if expiresAt == 0 && maxUses == 0 {
+		owner.sendJSON("invite_created", map[string]any{
+			"inviteToken": r.inviteToken,
+			"expiresAt":   int64(0),
+			"maxUses":     0,
+		})
+		return
+	}
+
+	var tok string
+	for {
+		tok = randomToken(18)
+		if h.invites[tok] == nil {
+			break
+		}
+	}
+	h.invites[tok] = &InviteLink{
+		Token:     tok,
+		Room:      r,
+		ExpiresAt: expiresAt,
+		MaxUses:   maxUses,
+		IsDefault: false,
+	}
+	owner.sendJSON("invite_created", map[string]any{
+		"inviteToken": tok,
+		"expiresAt":   expiresAt,
+		"maxUses":     maxUses,
+	})
+}
+
+func (h *Hub) lookupRoomLocked(inviteToken, roomID, memberToken string) (*Room, *InviteLink, bool, bool, string) {
+	if mh := hashToken(memberToken); mh != "" {
+		if r, ok := h.members[mh]; ok {
+			return r, nil, true, true, ""
 		}
 	}
 	if tok := strings.TrimSpace(inviteToken); tok != "" {
-		r, ok := h.invites[tok]
-		return r, ok, false
+		link, ok := h.invites[tok]
+		if !ok {
+			return nil, nil, false, false, "Invalid or expired invite link."
+		}
+		if link.ExpiresAt > 0 && nowMs() >= link.ExpiresAt {
+			delete(h.invites, tok)
+			return nil, nil, false, false, "This invite link has expired."
+		}
+		if link.MaxUses > 0 && link.Uses >= link.MaxUses {
+			delete(h.invites, tok)
+			return nil, nil, false, false, "This invite link has reached its user limit."
+		}
+		return link.Room, link, true, false, ""
 	}
 	if code := normalizeRoomCode(roomID); code != "" {
 		r, ok := h.rooms[code]
 		// Privacy-URL-only rooms cannot be entered via raw room code.
 		if !ok || r.options.InviteMode != "code_and_link" {
-			return nil, false, false
+			return nil, nil, false, false, "Invalid or expired invite link."
 		}
-		return r, true, false
+		return r, nil, true, false, ""
 	}
-	return nil, false, false
+	return nil, nil, false, false, "Invalid or expired invite link."
 }
 
 func (h *Hub) codePreview(code string) (map[string]any, bool) {
@@ -400,6 +537,7 @@ func (h *Hub) codePreview(code string) (map[string]any, bool) {
 		"name":         r.name,
 		"ownerName":    r.ownerName,
 		"ownerAway":    r.ownerAway,
+		"hasPassword":  r.passwordHash != "",
 		"scheduledFor": r.scheduledFor,
 		"locked":       r.options.Locked,
 		"members":      len(r.peers),
@@ -416,18 +554,52 @@ func (h *Hub) joinRoom(c *Client, req joinRoomPayload) {
 	if c.knockRoom != nil {
 		delete(c.knockRoom.knocks, c.id)
 		c.knockRoom = nil
+		c.knockInviteToken = ""
 	}
 
-	r, ok, isReturningMember := h.lookupRoomLocked(req.InviteToken, req.RoomID, req.MemberToken)
+	r, usedLink, ok, isReturningMember, errMsg := h.lookupRoomLocked(req.InviteToken, req.RoomID, req.MemberToken)
 	if !ok {
 		c.sendJSON("error", map[string]any{
 			"code":    "room_not_found",
-			"message": "Invalid or expired invite link.",
+			"message": errMsg,
 		})
 		return
 	}
 
-	isReturningOwner := req.OwnerToken != "" && req.OwnerToken == r.ownerToken
+	isReturningOwner := constantTimeEqual(hashToken(req.OwnerToken), r.ownerToken)
+	if !isReturningOwner && len(r.peers) >= maxPeersPerRoom {
+		c.sendJSON("error", map[string]any{
+			"code":    "room_full",
+			"message": "This room is currently full.",
+		})
+		return
+	}
+
+	// Enforce optional room password for new non-owner joins (returning owners & members bypass).
+	if !isReturningOwner && !isReturningMember && r.passwordHash != "" {
+		if strings.TrimSpace(req.Password) == "" {
+			c.sendJSON("error", map[string]any{
+				"code":    "password_required",
+				"message": "This room requires a password.",
+			})
+			return
+		}
+		if c.ip != "" && !h.passwordLimiter.allow(c.ip) {
+			c.sendJSON("error", map[string]any{
+				"code":    "rate_limited",
+				"message": "Too many password attempts. Please wait a minute.",
+			})
+			return
+		}
+		if !verifyPassword(req.Password, r.passwordHash) {
+			c.sendJSON("error", map[string]any{
+				"code":    "wrong_password",
+				"message": "Incorrect room password.",
+			})
+			return
+		}
+	}
+
 	name := sanitizeName(req.Name)
 	c.info = PeerInfo{
 		ID:         c.id,
@@ -449,7 +621,7 @@ func (h *Hub) joinRoom(c *Client, req joinRoomPayload) {
 		if r.presenterID == "" || r.peers[r.presenterID] == nil {
 			r.presenterID = c.id
 		}
-		h.admitLocked(r, c, true, req.MemberToken)
+		h.admitLocked(r, c, true, req.OwnerToken, req.MemberToken)
 		r.broadcastRoomUpdateLocked()
 		r.sendSystemChat(fmt.Sprintf("%s returned and reclaimed ownership", name))
 		return
@@ -457,13 +629,24 @@ func (h *Hub) joinRoom(c *Client, req joinRoomPayload) {
 
 	// Returning member (e.g. mobile "Desktop site" reload or accidental refresh) re-enters directly.
 	if isReturningMember {
-		h.admitLocked(r, c, false, req.MemberToken)
+		h.admitLocked(r, c, false, "", req.MemberToken)
 		return
 	}
 
 	if r.options.Locked {
+		if len(r.knocks) >= maxKnocksPerRoom {
+			c.sendJSON("knock_denied", map[string]any{
+				"reason": "Too many pending join requests.",
+			})
+			return
+		}
 		r.knocks[c.id] = c
 		c.knockRoom = r
+		if usedLink != nil && !usedLink.IsDefault {
+			c.knockInviteToken = usedLink.Token
+		} else {
+			c.knockInviteToken = ""
+		}
 		c.sendJSON("knock_waiting", map[string]any{
 			"roomName":  r.name,
 			"ownerName": r.ownerName,
@@ -478,10 +661,23 @@ func (h *Hub) joinRoom(c *Client, req joinRoomPayload) {
 		return
 	}
 
-	h.admitLocked(r, c, false, "")
+	h.consumeInviteUseLocked(usedLink)
+	h.admitLocked(r, c, false, "", "")
 }
 
-func (h *Hub) admitLocked(r *Room, c *Client, isOwner bool, existingMemberToken string) {
+func (h *Hub) consumeInviteUseLocked(link *InviteLink) {
+	if link == nil || link.IsDefault {
+		return
+	}
+	if link.MaxUses > 0 {
+		link.Uses++
+		if link.Uses >= link.MaxUses {
+			delete(h.invites, link.Token)
+		}
+	}
+}
+
+func (h *Hub) admitLocked(r *Room, c *Client, isOwner bool, rawOwnerToken, existingMemberToken string) {
 	c.info.JoinedAtMs = nowMs()
 	c.info.IsHost = isOwner
 	r.peers[c.id] = c
@@ -490,12 +686,14 @@ func (h *Hub) admitLocked(r *Room, c *Client, isOwner bool, existingMemberToken 
 	c.knockRoom = nil
 
 	memberToken := strings.TrimSpace(existingMemberToken)
-	if memberToken == "" || !r.memberTokens[memberToken] {
+	memberHash := hashToken(memberToken)
+	if memberHash == "" || !r.memberTokens[memberHash] {
 		memberToken = randomToken(18)
-		r.memberTokens[memberToken] = true
-		h.members[memberToken] = r
+		memberHash = hashToken(memberToken)
+		r.memberTokens[memberHash] = true
+		h.members[memberHash] = r
 	}
-	c.memberToken = memberToken
+	c.memberToken = memberHash
 
 	payload := map[string]any{
 		"selfId":      c.id,
@@ -503,8 +701,8 @@ func (h *Hub) admitLocked(r *Room, c *Client, isOwner bool, existingMemberToken 
 		"room":        r.snapshotLocked(isOwner),
 		"serverTime":  nowMs(),
 	}
-	if isOwner {
-		payload["ownerToken"] = r.ownerToken
+	if isOwner && rawOwnerToken != "" {
+		payload["ownerToken"] = rawOwnerToken
 	}
 	c.sendJSON("room_joined", payload)
 
@@ -527,6 +725,8 @@ func (h *Hub) resolveKnock(host *Client, peerID string, approve bool) {
 		return
 	}
 	delete(r.knocks, peerID)
+	tok := target.knockInviteToken
+	target.knockInviteToken = ""
 	target.knockRoom = nil
 
 	host.sendJSON("knock_resolved", map[string]any{
@@ -540,7 +740,12 @@ func (h *Hub) resolveKnock(host *Client, peerID string, approve bool) {
 		})
 		return
 	}
-	h.admitLocked(r, target, false, "")
+	if tok != "" {
+		if link, ok := h.invites[tok]; ok {
+			h.consumeInviteUseLocked(link)
+		}
+	}
+	h.admitLocked(r, target, false, "", "")
 }
 
 func (h *Hub) leave(c *Client) {
@@ -625,9 +830,9 @@ func (h *Hub) transferOwner(owner *Client, peerID string) {
 		return
 	}
 
-	// Rotate ownerToken so ONLY the newly selected owner holds ownership going forward.
+	// Rotate ownerToken (stored hashed) so ONLY the newly selected owner holds ownership going forward.
 	newToken := randomToken(24)
-	r.ownerToken = newToken
+	r.ownerToken = hashToken(newToken)
 	r.hostID = target.id
 	r.ownerName = target.info.Name
 	r.ownerAway = false
@@ -769,13 +974,18 @@ func (h *Hub) setMedia(c *Client, req setMediaPayload) {
 	}
 
 	url := strings.TrimSpace(req.URL)
-	if len(url) > 1000 {
-		url = url[:1000]
+	if mType != "none" && mType != "screen" && mType != "local" {
+		if !isSafeMediaURL(url) {
+			c.sendJSON("error", map[string]any{
+				"code":    "invalid_url",
+				"message": "Only valid http:// or https:// media links are allowed.",
+			})
+			return
+		}
+	} else {
+		url = ""
 	}
-	title := strings.TrimSpace(req.Title)
-	if len(title) > 120 {
-		title = title[:120]
-	}
+	title := sanitizeText(req.Title, "", 120, false)
 
 	now := nowMs()
 	r.media.Type = mType
@@ -899,20 +1109,14 @@ func (h *Hub) queueAdd(c *Client, req queueAddPayload) {
 		return
 	}
 	url := strings.TrimSpace(req.URL)
-	if url == "" || len(url) > 1000 {
+	if !isSafeMediaURL(url) {
 		return
 	}
 	mType := strings.ToLower(strings.TrimSpace(req.Type))
 	if mType != "youtube" && mType != "vimeo" && mType != "direct" {
 		mType = "youtube"
 	}
-	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		title = url
-	}
-	if len(title) > 120 {
-		title = title[:120]
-	}
+	title := sanitizeText(req.Title, url, 120, false)
 
 	r.media.Queue = append(r.media.Queue, QueueItem{
 		ID:      randomID("q"),
@@ -990,10 +1194,7 @@ func (h *Hub) sendChat(c *Client, req chatPayload) {
 	if r == nil {
 		return
 	}
-	text := strings.TrimSpace(req.Text)
-	if len(text) > 500 {
-		text = text[:500]
-	}
+	text := sanitizeText(req.Text, "", 500, true)
 
 	var att *ChatAttachment
 	if req.AttachmentID != "" {
@@ -1030,10 +1231,7 @@ func (h *Hub) sendDM(c *Client, req dmPayload) {
 	if !ok {
 		return
 	}
-	text := strings.TrimSpace(req.Text)
-	if len(text) > 500 {
-		text = text[:500]
-	}
+	text := sanitizeText(req.Text, "", 500, true)
 
 	var att *ChatAttachment
 	if req.AttachmentID != "" {
@@ -1061,21 +1259,39 @@ func (h *Hub) sendDM(c *Client, req dmPayload) {
 }
 
 func (h *Hub) roomForMemberToken(memberToken string) (*Room, bool) {
+	mh := hashToken(memberToken)
+	if mh == "" {
+		return nil, false
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	r, ok := h.members[strings.TrimSpace(memberToken)]
+	r, ok := h.members[mh]
 	return r, ok
 }
 
-func (h *Hub) registerUpload(roomID string, att ChatAttachment, diskPath string) {
+func (h *Hub) registerUpload(roomID string, att ChatAttachment, diskPath string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	var count int
+	var roomTotal, globalTotal int64
+	for _, up := range h.uploads {
+		globalTotal += up.meta.Size
+		if up.roomID == roomID {
+			count++
+			roomTotal += up.meta.Size
+		}
+	}
+	if count >= maxUploadsPerRoom || roomTotal+att.Size > maxUploadBytesPerRoom || globalTotal+att.Size > maxGlobalUploadBytes {
+		return false
+	}
 	h.uploads[att.ID] = &storedUpload{
 		meta:      att,
 		diskPath:  diskPath,
 		roomID:    roomID,
 		createdAt: nowMs(),
 	}
+	return true
 }
 
 func (h *Hub) lookupUpload(id string) (*storedUpload, bool) {
@@ -1227,18 +1443,53 @@ func (h *Hub) startRoom(owner *Client) {
 	r.sendSystemChat(fmt.Sprintf("%s started the room early", owner.info.Name))
 }
 
+// verifyRoomPassword lets the UI check a room password (and invite validity) BEFORE leaving the Lobby.
+func (h *Hub) verifyRoomPassword(ip, inviteToken, roomID, ownerToken, password string) (int, string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	r, _, ok, _, errMsg := h.lookupRoomLocked(inviteToken, roomID, "")
+	if !ok {
+		return 404, errMsg
+	}
+	if constantTimeEqual(hashToken(ownerToken), r.ownerToken) {
+		return 200, ""
+	}
+	if r.passwordHash == "" {
+		return 200, ""
+	}
+	if strings.TrimSpace(password) == "" {
+		return 401, "This room requires a password."
+	}
+	if ip != "" && !h.passwordLimiter.allow(ip) {
+		return 429, "Too many password attempts. Please wait a minute."
+	}
+	if !verifyPassword(password, r.passwordHash) {
+		return 401, "Incorrect room password."
+	}
+	return 200, ""
+}
+
 func (h *Hub) invitePreview(token string) (map[string]any, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	r, ok := h.invites[strings.TrimSpace(token)]
+	link, ok := h.invites[strings.TrimSpace(token)]
 	if !ok {
 		return nil, false
 	}
+	if link.ExpiresAt > 0 && nowMs() >= link.ExpiresAt {
+		return nil, false
+	}
+	if link.MaxUses > 0 && link.Uses >= link.MaxUses {
+		return nil, false
+	}
+	r := link.Room
 	return map[string]any{
 		"name":         r.name,
 		"ownerName":    r.ownerName,
 		"ownerAway":    r.ownerAway,
+		"hasPassword":  r.passwordHash != "",
 		"scheduledFor": r.scheduledFor,
 		"locked":       r.options.Locked,
 		"members":      len(r.peers),
@@ -1295,14 +1546,7 @@ func randomID(prefix string) string {
 }
 
 func sanitizeName(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "Guest"
-	}
-	if len(s) > 28 {
-		s = s[:28]
-	}
-	return s
+	return sanitizeText(raw, "Guest", maxNameLen, false)
 }
 
 func maxFloat(a, b float64) float64 {

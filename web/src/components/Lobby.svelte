@@ -15,12 +15,16 @@
     Link2,
     Download,
     HelpCircle,
+    Eye,
+    EyeOff,
+    Settings,
     X
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import GuideModal from './GuideModal.svelte';
   import type { RoomOptions } from '../lib/types';
-  import { resolveApiUrl } from '../lib/ws';
+  import { getDefaultServerUrl, resolveApiUrl } from '../lib/ws';
+  import { isShortRoomCode, extractInviteToken, isValidInviteToken, isValidJoinInput } from '../lib/invite';
 
   interface Props {
     initialInviteToken?: string;
@@ -32,6 +36,7 @@
     onCreate: (args: {
       name: string;
       roomName: string;
+      password: string;
       serverUrl: string;
       scheduledFor: number;
       options: RoomOptions;
@@ -41,6 +46,7 @@
       inviteToken: string;
       roomId: string;
       ownerToken: string;
+      password: string;
       serverUrl: string;
       lowData: boolean;
     }) => void;
@@ -67,12 +73,23 @@
   let mode = $state<'create' | 'schedule' | 'join'>('create');
   let name = $state(localStorage.getItem('syncorx_name') || '');
   let roomName = $state('');
+  let roomPassword = $state('');
+  let joinPassword = $state('');
+  let joinErr = $state('');
+  let joinChecking = $state(false);
+  let showRoomPassword = $state(false);
+  let showJoinPassword = $state(false);
   let scheduleAt = $state(defaultScheduleValue());
   let scheduleErr = $state('');
   let inviteInput = $state('');
-  let serverUrl = $state('');
+  let serverUrl = $state(getDefaultServerUrl());
+  let showServerModal = $state(false);
+  let serverDraft = $state('');
   let joinLowData = $state(false);
   let previewLoading = $state(false);
+  let previewNotFound = $state(false);
+  let previewTimer: number | null = null;
+  let previewSeq = 0;
   let deferredInstallPrompt = $state<any>(null);
   let isStandalone = $state(false);
   let showInstallHelp = $state(false);
@@ -168,6 +185,7 @@
     name: string;
     ownerName: string;
     ownerAway: boolean;
+    hasPassword?: boolean;
     scheduledFor: number;
     locked: boolean;
     members: number;
@@ -182,34 +200,17 @@
     inviteMode: 'url_only'
   });
 
-  function isShortRoomCode(raw: string): boolean {
-    const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    return cleaned.length === 6 && !raw.includes('://') && !raw.includes('?i=');
-  }
-
-  function extractInviteToken(raw: string): string {
-    const trimmed = raw.trim();
-    if (!trimmed) return '';
-    try {
-      const u = new URL(trimmed);
-      const tok = u.searchParams.get('i');
-      if (tok) return tok.trim();
-    } catch {
-      // Raw token
-    }
-    return trimmed;
-  }
-
   const parsedToken = $derived(extractInviteToken(inviteInput));
+  const joinInputValid = $derived(isValidJoinInput(inviteInput));
   const hasSavedOwnerToken = $derived(
-    !!parsedToken && !!localStorage.getItem(`syncorx_owner_${parsedToken}`)
+    !!parsedToken && isValidInviteToken(parsedToken) && !!localStorage.getItem(`syncorx_owner_${parsedToken}`)
   );
 
   $effect(() => {
     if (initialInviteToken && !inviteInput) {
       inviteInput = initialInviteToken;
       mode = 'join';
-      fetchPreview(initialInviteToken);
+      fetchPreview(initialInviteToken, true);
     }
   });
 
@@ -219,35 +220,55 @@
     }
   });
 
-  async function fetchPreview(raw: string) {
+  function fetchPreview(raw: string, immediate = false) {
+    if (previewTimer !== null) {
+      window.clearTimeout(previewTimer);
+      previewTimer = null;
+    }
     const trimmed = raw.trim();
-    if (isShortRoomCode(trimmed)) {
-      previewLoading = true;
-      try {
-        const res = await fetch(resolveApiUrl(serverUrl, `/api/code/${encodeURIComponent(trimmed.toUpperCase())}`));
-        preview = res.ok ? await res.json() : null;
-      } catch {
-        preview = null;
-      } finally {
-        previewLoading = false;
-      }
+    const isCode = isShortRoomCode(trimmed);
+    const token = isCode ? '' : extractInviteToken(trimmed);
+    if (!isCode && !isValidInviteToken(token)) {
+      previewSeq += 1;
+      preview = null;
+      previewLoading = false;
+      previewNotFound = false;
       return;
     }
 
-    const token = extractInviteToken(trimmed);
-    if (token.length < 8) {
-      preview = null;
-      previewLoading = false;
-      return;
-    }
-    previewLoading = true;
-    try {
-      const res = await fetch(resolveApiUrl(serverUrl, `/api/invite/${encodeURIComponent(token)}`));
-      preview = res.ok ? await res.json() : null;
-    } catch {
-      preview = null;
-    } finally {
-      previewLoading = false;
+    const runLookup = async () => {
+      const seq = ++previewSeq;
+      previewLoading = true;
+      previewNotFound = false;
+      const endpoint = isCode
+        ? `/api/code/${encodeURIComponent(trimmed.toUpperCase().replace(/[^A-Z0-9]/g, ''))}`
+        : `/api/invite/${encodeURIComponent(token)}`;
+      try {
+        const res = await fetch(resolveApiUrl(serverUrl, endpoint));
+        if (seq !== previewSeq) return;
+        if (res.ok) {
+          preview = await res.json();
+          previewNotFound = false;
+        } else {
+          preview = null;
+          previewNotFound = res.status === 404;
+        }
+      } catch {
+        if (seq !== previewSeq) return;
+        preview = null;
+        previewNotFound = false;
+      } finally {
+        if (seq === previewSeq) previewLoading = false;
+      }
+    };
+
+    if (immediate) {
+      void runLookup();
+    } else {
+      previewTimer = window.setTimeout(() => {
+        previewTimer = null;
+        void runLookup();
+      }, 280);
     }
   }
 
@@ -270,35 +291,53 @@
     onCreate({
       name: displayName,
       roomName: roomName.trim(),
+      password: roomPassword,
       serverUrl: serverUrl.trim(),
       scheduledFor,
       options: { ...options }
     });
   }
 
-  function submitJoin(e: SubmitEvent) {
+  async function submitJoin(e: SubmitEvent) {
     e.preventDefault();
+    joinErr = '';
     const displayName = name.trim() || 'Guest';
     localStorage.setItem('syncorx_name', displayName);
     const raw = inviteInput.trim();
-    if (isShortRoomCode(raw)) {
-      onJoin({
-        name: displayName,
-        inviteToken: '',
-        roomId: raw.toUpperCase(),
-        ownerToken: '',
-        serverUrl: serverUrl.trim(),
-        lowData: joinLowData
-      });
-      return;
+    const isCode = isShortRoomCode(raw);
+    const inviteToken = isCode ? '' : extractInviteToken(raw);
+    const roomId = isCode ? raw.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+    const ownerToken = !isCode && inviteToken ? localStorage.getItem(`syncorx_owner_${inviteToken}`) || '' : '';
+
+    // Verify invite/code and room password BEFORE switching to the Mic/Video preflight screen
+    // so wrong passwords never wipe the entered room code or force re-picking mic/camera.
+    if (!ownerToken) {
+      joinChecking = true;
+      try {
+        const res = await fetch(resolveApiUrl(serverUrl, '/api/verify-password'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inviteToken, roomId, ownerToken, password: joinPassword })
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          joinErr = body?.error || 'Incorrect room password.';
+          return;
+        }
+      } catch {
+        joinErr = 'Unable to reach server.';
+        return;
+      } finally {
+        joinChecking = false;
+      }
     }
-    const token = extractInviteToken(raw);
-    const ownerToken = localStorage.getItem(`syncorx_owner_${token}`) || '';
+
     onJoin({
       name: displayName,
-      inviteToken: token,
-      roomId: '',
+      inviteToken,
+      roomId,
       ownerToken,
+      password: joinPassword,
       serverUrl: serverUrl.trim(),
       lowData: joinLowData
     });
@@ -334,6 +373,18 @@
           <Download size={14} /> <span>Download</span>
         </button>
       {/if}
+      <button
+        type="button"
+        class="btn btn-icon theme-btn"
+        onclick={() => {
+          serverDraft = serverUrl;
+          showServerModal = true;
+        }}
+        title="Server Settings"
+        aria-label="Server Settings"
+      >
+        <Settings size={15} />
+      </button>
       <button
         type="button"
         class="btn btn-icon theme-btn"
@@ -464,8 +515,8 @@
           </button>
         </div>
 
-        {#if error || scheduleErr}
-          <div class="error-box">{error || scheduleErr}</div>
+        {#if error || scheduleErr || joinErr}
+          <div class="error-box">{joinErr || scheduleErr || error}</div>
         {/if}
 
         {#if mode === 'create' || mode === 'schedule'}
@@ -482,10 +533,58 @@
               </label>
             </div>
 
+            <label class="field">
+              <span><Lock size={12} /> Room Password <small>(opt)</small></span>
+              <div class="pw-wrap">
+                <input
+                  type={showRoomPassword ? 'text' : 'password'}
+                  placeholder="Leave blank for no password"
+                  maxlength="64"
+                  autocomplete="new-password"
+                  bind:value={roomPassword}
+                />
+                <button
+                  type="button"
+                  class="pw-toggle"
+                  onclick={() => (showRoomPassword = !showRoomPassword)}
+                  aria-label={showRoomPassword ? 'Hide password' : 'Show password'}
+                  title={showRoomPassword ? 'Hide password' : 'Show password'}
+                >
+                  {#if showRoomPassword}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+                </button>
+              </div>
+            </label>
+
             {#if mode === 'schedule'}
               <label class="field schedule-field">
                 <span><CalendarClock size={12} /> Start Date & Time</span>
                 <input type="datetime-local" class="dt-input" bind:value={scheduleAt} required />
+              </label>
+            {/if}
+
+            {#if (preview?.hasPassword && !hasSavedOwnerToken) || (error && /password/i.test(error)) || (joinErr && /password/i.test(joinErr))}
+              <label class="field">
+                <span><Lock size={12} /> Room Password</span>
+                <div class="pw-wrap">
+                  <input
+                    type={showJoinPassword ? 'text' : 'password'}
+                    placeholder="Enter room password"
+                    maxlength="64"
+                    autocomplete="off"
+                    bind:value={joinPassword}
+                    oninput={() => (joinErr = '')}
+                    required={Boolean(preview?.hasPassword && !hasSavedOwnerToken)}
+                  />
+                  <button
+                    type="button"
+                    class="pw-toggle"
+                    onclick={() => (showJoinPassword = !showJoinPassword)}
+                    aria-label={showJoinPassword ? 'Hide password' : 'Show password'}
+                    title={showJoinPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {#if showJoinPassword}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+                  </button>
+                </div>
               </label>
             {/if}
 
@@ -512,6 +611,32 @@
                 </button>
               </div>
             </div>
+
+            {#if (preview?.hasPassword && !hasSavedOwnerToken) || (error && /password/i.test(error)) || (joinErr && /password/i.test(joinErr))}
+              <label class="field">
+                <span><Lock size={12} /> Room Password</span>
+                <div class="pw-wrap">
+                  <input
+                    type={showJoinPassword ? 'text' : 'password'}
+                    placeholder="Enter room password"
+                    maxlength="64"
+                    autocomplete="off"
+                    bind:value={joinPassword}
+                    oninput={() => (joinErr = '')}
+                    required={Boolean(preview?.hasPassword && !hasSavedOwnerToken)}
+                  />
+                  <button
+                    type="button"
+                    class="pw-toggle"
+                    onclick={() => (showJoinPassword = !showJoinPassword)}
+                    aria-label={showJoinPassword ? 'Hide password' : 'Show password'}
+                    title={showJoinPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {#if showJoinPassword}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+                  </button>
+                </div>
+              </label>
+            {/if}
 
             <div class="cfg-box">
               <div class="cfg-head">Host Defaults</div>
@@ -634,8 +759,14 @@
               <input
                 type="text"
                 placeholder="Paste invite link or 6-char room code"
+                maxlength="200"
+                spellcheck="false"
+                autocomplete="off"
                 bind:value={inviteInput}
-                oninput={() => fetchPreview(inviteInput)}
+                oninput={() => {
+                  joinErr = '';
+                  fetchPreview(inviteInput);
+                }}
                 required
               />
             </label>
@@ -665,6 +796,9 @@
                   {#if hasSavedOwnerToken}
                     <span class="badge badge-accent"><ShieldCheck size={11} /> Owner</span>
                   {/if}
+                  {#if preview.hasPassword && !hasSavedOwnerToken}
+                    <span class="badge badge-warn"><Lock size={11} /> Password</span>
+                  {/if}
                   {#if preview.scheduledFor > Date.now()}
                     <span class="badge badge-warn"><CalendarClock size={11} /> Scheduled</span>
                   {:else if preview.locked && !hasSavedOwnerToken}
@@ -674,6 +808,34 @@
                   {/if}
                 </div>
               </div>
+            {:else if previewNotFound && joinInputValid}
+              <div class="preview-pill not-found">No matching room found (or link expired).</div>
+            {/if}
+
+            {#if (preview?.hasPassword && !hasSavedOwnerToken) || (error && /password/i.test(error)) || (joinErr && /password/i.test(joinErr))}
+              <label class="field">
+                <span><Lock size={12} /> Room Password</span>
+                <div class="pw-wrap">
+                  <input
+                    type={showJoinPassword ? 'text' : 'password'}
+                    placeholder="Enter room password"
+                    maxlength="64"
+                    autocomplete="off"
+                    bind:value={joinPassword}
+                    oninput={() => (joinErr = '')}
+                    required={Boolean(preview?.hasPassword && !hasSavedOwnerToken)}
+                  />
+                  <button
+                    type="button"
+                    class="pw-toggle"
+                    onclick={() => (showJoinPassword = !showJoinPassword)}
+                    aria-label={showJoinPassword ? 'Hide password' : 'Show password'}
+                    title={showJoinPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {#if showJoinPassword}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+                  </button>
+                </div>
+              </label>
             {/if}
 
             <div class="cfg-box">
@@ -688,14 +850,16 @@
               </button>
             </div>
 
-            <button class="btn btn-primary submit-btn" type="submit" disabled={busy || !parsedToken}>
-              {busy
-                ? 'Joining...'
-                : hasSavedOwnerToken
-                  ? 'Enter again'
-                  : preview?.locked
-                    ? 'Knock to Join'
-                    : 'Join Room'}
+            <button class="btn btn-primary submit-btn" type="submit" disabled={busy || joinChecking || !joinInputValid || previewNotFound}>
+              {joinChecking
+                ? 'Checking...'
+                : busy
+                  ? 'Joining...'
+                  : hasSavedOwnerToken
+                    ? 'Enter again'
+                    : preview?.locked
+                      ? 'Knock to Join'
+                      : 'Join Room'}
             </button>
           </form>
         {/if}
@@ -706,6 +870,62 @@
 
   {#if showGuide}
     <GuideModal onClose={() => (showGuide = false)} />
+  {/if}
+
+  {#if showServerModal}
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Server Settings">
+      <div class="modal-card install-modal">
+        <div class="install-head">
+          <h3>Server Settings</h3>
+          <button type="button" class="btn btn-ghost btn-icon" onclick={() => (showServerModal = false)} aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+        <p class="install-sub">
+          Leave blank to use this site's server. For standalone PC/Android apps, enter your SyncorX HTTPS URL (e.g. <code>https://syncorx.example.com</code>).
+        </p>
+        <label class="field">
+          <span>Server URL</span>
+          <input
+            type="url"
+            placeholder="https://syncorx.example.com"
+            spellcheck="false"
+            autocomplete="off"
+            bind:value={serverDraft}
+          />
+        </label>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+          <button
+            type="button"
+            class="btn"
+            onclick={() => {
+              serverDraft = '';
+              serverUrl = '';
+              try { localStorage.removeItem('syncorx_server_url'); } catch {}
+              showServerModal = false;
+            }}
+          >
+            Reset
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            onclick={() => {
+              const clean = serverDraft.trim().replace(/\/+$/, '');
+              serverUrl = clean;
+              try {
+                if (clean) localStorage.setItem('syncorx_server_url', clean);
+                else localStorage.removeItem('syncorx_server_url');
+              } catch {}
+              showServerModal = false;
+              if (inviteInput) fetchPreview(inviteInput, true);
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
   {/if}
 
   {#if showInstallHelp}
@@ -1141,6 +1361,34 @@
     font-weight: 400;
   }
 
+  .pw-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .pw-wrap input {
+    padding-right: 38px;
+  }
+
+  .pw-toggle {
+    position: absolute;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+  }
+
+  .pw-toggle:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+
   .dt-input {
     width: 100%;
     padding: 9px 10px;
@@ -1286,6 +1534,12 @@
     background: var(--bg-card);
     border: var(--border-width) solid var(--border-strong);
     font-size: 12.5px;
+  }
+
+  .preview-pill.not-found {
+    color: var(--text-muted);
+    font-size: 12px;
+    justify-content: flex-start;
   }
 
   .preview-meta {
