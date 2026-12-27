@@ -85,7 +85,7 @@ export class SyncClient {
       ws.onerror = () => {
         if (!settled) {
           settled = true;
-          reject(new Error('Could not connect to SyncorX server.'));
+          reject(new Error('Could not connect to SyncorX server. If idle, the free server may take 1–2 min to wake up — please retry.'));
         }
       };
 

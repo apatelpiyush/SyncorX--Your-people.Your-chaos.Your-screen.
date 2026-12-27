@@ -1,6 +1,6 @@
 [package]
 name = "syncorx"
-version = "1.1.1"
+version = "1.1.2"
 description = "SyncorX — Your people. Your chaos. Your screen."
 authors = ["Piyush Patel"]
 edition = "2021"

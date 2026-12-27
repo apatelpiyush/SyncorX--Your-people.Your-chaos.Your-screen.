@@ -30,7 +30,7 @@ This project proposes a lightweight, cross-platform video conferencing and synch
 | **Android** | [`SyncorX_0.1.0.apk`](https://github.com/apatelpiyush/SyncorX--Your-people.Your-chaos.Your-screen./releases/download/v1.1.0/SyncorX_0.1.0.apk) (~118 MB, arm64) | Enable **Install unknown apps** once when installing |
 
 > **Server connection:** Desktop & Android apps connect to `https://syncorx.onrender.com` by default — you can switch to your own self-hosted server anytime via the **Settings (⚙️)** icon on the home screen.  
-> **Note:** The live server runs on Render's free tier, so it sleeps after 15 minutes of inactivity and wakes automatically in ~30–50 seconds on the first visit.
+> **Note:** The live server runs on Render's free tier, so it sleeps after 15 minutes of inactivity and may take **1–2 minutes** to wake up on the first visit.
 
 ## Documentation
 
@@ -77,6 +77,13 @@ cd .. && ./server/syncorx-server -addr :8443 -tls
 ```
 
 For full instructions (Docker, PWA, Tauri 2 PC/Android apps, and test suites), see **[INSTALLATION.md](INSTALLATION.md)**.
+
+## Support
+
+Made with love by **Piyush A Patel**. SyncorX is completely free for personal use — if it helped out, feel free to buy me a coffee:
+
+- **UPI ID:** `apatelpiyush-2@oksbi` *(also available inside the app via the **Coffee** button next to **Guide** with QR code, Copy, and Pay buttons)*
+- **GitHub:** [github.com/apatelpiyush](https://github.com/apatelpiyush) · **Email:** `apatelpiyush@gmail.com`
 
 ## License
 

@@ -14,6 +14,9 @@
     Play,
     Link2,
     HelpCircle,
+    Coffee,
+    Copy,
+    Check,
     Eye,
     EyeOff,
     Settings,
@@ -90,6 +93,26 @@
   let previewTimer: number | null = null;
   let previewSeq = 0;
   let showGuide = $state(false);
+  let showCoffee = $state(false);
+  let upiCopied = $state(false);
+  const UPI_ID = 'apatelpiyush-2@oksbi';
+  const UPI_URI = 'upi://pay?pa=apatelpiyush-2@oksbi&pn=Piyush%20A%20Patel&tn=SyncorX%20Coffee&cu=INR';
+
+  async function copyUpi() {
+    try {
+      await navigator.clipboard.writeText(UPI_ID);
+      upiCopied = true;
+      window.setTimeout(() => (upiCopied = false), 2000);
+    } catch {
+      // Fallback for restricted WebViews
+      const ta = document.createElement('textarea');
+      ta.value = UPI_ID;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); upiCopied = true; window.setTimeout(() => (upiCopied = false), 2000); } catch {}
+      ta.remove();
+    }
+  }
 
   interface SavedSchedule {
     inviteToken: string;
@@ -285,7 +308,7 @@
           return;
         }
       } catch {
-        joinErr = 'Unable to reach server.';
+        joinErr = 'Unable to reach server. Because this runs on a free server, the first request may take 1–2 min to wake up — please retry.';
         return;
       } finally {
         joinChecking = false;
@@ -322,6 +345,15 @@
         title="Guide & Help"
       >
         <HelpCircle size={14} /> <span>Guide</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-sm coffee-nav-btn"
+        onclick={() => (showCoffee = true)}
+        title="Buy me a coffee"
+        aria-label="Buy me a coffee"
+      >
+        <Coffee size={14} /> <span class="hide-xs">Coffee</span>
       </button>
       <button
         type="button"
@@ -814,12 +846,63 @@
           </form>
         {/if}
 
+        <p class="wakeup-note">
+          Hosted on a free server — first visit or connection may take <strong>1–2 min</strong> to wake up after being idle.
+        </p>
       </div>
     </section>
   </main>
 
   {#if showGuide}
     <GuideModal onClose={() => (showGuide = false)} />
+  {/if}
+
+  {#if showCoffee}
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Buy Me a Coffee"
+      onclick={(e) => {
+        if (e.target === e.currentTarget) showCoffee = false;
+      }}
+    >
+      <div class="modal-card coffee-modal">
+        <div class="server-modal-head">
+          <h3 class="coffee-title"><Coffee size={16} /> <span>Buy Me a Coffee</span></h3>
+          <button type="button" class="btn btn-ghost btn-icon" onclick={() => (showCoffee = false)} aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+        <p class="server-modal-sub">
+          SyncorX is free to use and runs on a free-tier server. If it helped out, feel free to support with a cup of coffee! ❤️
+        </p>
+
+        <div class="coffee-qr-wrap">
+          <img src="/upi_qr.png" alt="UPI QR code for apatelpiyush-2@oksbi" class="coffee-qr" />
+        </div>
+
+        <div class="upi-row">
+          <code class="upi-id">{UPI_ID}</code>
+          <button type="button" class="btn btn-sm" onclick={copyUpi}>
+            {#if upiCopied}<Check size={13} /> <span>Copied</span>{:else}<Copy size={13} /> <span>Copy</span>{/if}
+          </button>
+        </div>
+
+        <a class="btn btn-primary coffee-pay-btn" href={UPI_URI}>
+          Pay via UPI App
+        </a>
+
+        <div class="coffee-footer">
+          <span>Made with love by <strong>Piyush A Patel</strong></span>
+          <div class="coffee-links">
+            <a href="https://github.com/apatelpiyush" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <span>·</span>
+            <a href="mailto:apatelpiyush@gmail.com">Email</a>
+          </div>
+        </div>
+      </div>
+    </div>
   {/if}
 
   {#if showServerModal}
@@ -1597,6 +1680,107 @@
   .server-modal-sub code {
     font-size: 11.5px;
     color: var(--text);
+  }
+
+  .wakeup-note {
+    margin: 12px 0 0;
+    padding-top: 10px;
+    border-top: var(--border-width) solid var(--border);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .wakeup-note strong {
+    color: var(--text-dim);
+  }
+
+  .coffee-nav-btn {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  }
+
+  .coffee-modal {
+    max-width: 360px;
+    text-align: center;
+  }
+
+  .coffee-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--accent-text);
+  }
+
+  .coffee-qr-wrap {
+    display: inline-flex;
+    padding: 10px;
+    background: #fff;
+    border-radius: 6px;
+    margin: 2px auto 14px;
+    border: var(--border-width) solid var(--border-strong);
+  }
+
+  .coffee-qr {
+    width: 176px;
+    height: 176px;
+    display: block;
+    object-fit: contain;
+  }
+
+  .upi-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: 2px;
+    margin-bottom: 10px;
+  }
+
+  .upi-id {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .coffee-pay-btn {
+    width: 100%;
+    justify-content: center;
+    text-decoration: none;
+  }
+
+  .coffee-footer {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: var(--border-width) solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .coffee-links {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .coffee-links a {
+    color: var(--text-dim);
+    text-decoration: none;
+  }
+
+  .coffee-links a:hover {
+    color: var(--accent-text);
+    text-decoration: underline;
   }
 
   @media (max-width: 960px) {
