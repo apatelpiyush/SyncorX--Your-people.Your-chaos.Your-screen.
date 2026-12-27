@@ -13,7 +13,6 @@
     ArrowRight,
     Play,
     Link2,
-    Download,
     HelpCircle,
     Eye,
     EyeOff,
@@ -90,9 +89,6 @@
   let previewNotFound = $state(false);
   let previewTimer: number | null = null;
   let previewSeq = 0;
-  let deferredInstallPrompt = $state<any>(null);
-  let isStandalone = $state(false);
-  let showInstallHelp = $state(false);
   let showGuide = $state(false);
 
   interface SavedSchedule {
@@ -144,43 +140,7 @@
 
   onMount(() => {
     loadUpcomingSchedules();
-    isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (navigator as any).standalone === true;
-
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      deferredInstallPrompt = e;
-    };
-    const onInstalled = () => {
-      deferredInstallPrompt = null;
-      isStandalone = true;
-      showInstallHelp = false;
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
-    };
   });
-
-  async function handleInstallClick() {
-    if (deferredInstallPrompt) {
-      deferredInstallPrompt.prompt();
-      try {
-        const res = await deferredInstallPrompt.userChoice;
-        if (res?.outcome === 'accepted') {
-          isStandalone = true;
-        }
-      } finally {
-        deferredInstallPrompt = null;
-      }
-      return;
-    }
-    showInstallHelp = true;
-  }
   let preview = $state<{
     name: string;
     ownerName: string;
@@ -363,16 +323,6 @@
       >
         <HelpCircle size={14} /> <span>Guide</span>
       </button>
-      {#if !isStandalone}
-        <button
-          type="button"
-          class="btn btn-sm install-btn"
-          onclick={handleInstallClick}
-          title="Install SyncorX App"
-        >
-          <Download size={14} /> <span>Download</span>
-        </button>
-      {/if}
       <button
         type="button"
         class="btn btn-icon theme-btn"
@@ -923,26 +873,6 @@
           >
             Save
           </button>
-        </div>
-      </div>
-    </div>
-  {/if}
-
-  {#if showInstallHelp}
-    <div class="install-backdrop" role="dialog" aria-modal="true" aria-label="Install SyncorX">
-      <div class="install-card">
-        <h3>Install SyncorX</h3>
-        <p>Add SyncorX as a lightweight app on your device — no heavy installer needed.</p>
-        <ul class="install-steps">
-          <li><strong>Chrome / Edge / Brave (PC):</strong> Click the <em>Install</em> icon in the address bar (or menu → <em>Install SyncorX</em>).</li>
-          <li><strong>Android:</strong> Tap the browser menu (⋮) → <em>Install app</em> / <em>Add to Home screen</em>.</li>
-          <li><strong>iPhone / iPad:</strong> Tap <em>Share</em> → <em>Add to Home Screen</em>.</li>
-          {#if location.protocol !== 'https:' && location.hostname !== 'localhost'}
-            <li class="install-note">Note: One-tap install requires <strong>HTTPS</strong>.</li>
-          {/if}
-        </ul>
-        <div class="install-actions">
-          <button class="btn btn-primary" type="button" onclick={() => (showInstallHelp = false)}>Got it</button>
         </div>
       </div>
     </div>
@@ -1612,57 +1542,6 @@
 
   .server-toggle:hover {
     color: var(--text-dim);
-  }
-
-  .install-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(5, 5, 5, 0.72);
-    display: grid;
-    place-items: center;
-    padding: 16px;
-    z-index: 60;
-  }
-
-  .install-card {
-    width: 100%;
-    max-width: 400px;
-    background: var(--bg-elev);
-    border: var(--border-width) solid var(--border-strong);
-    box-shadow: var(--card-shadow);
-    border-radius: 2px;
-    padding: 20px;
-  }
-
-  .install-card h3 {
-    margin: 0 0 6px;
-    font-size: 18px;
-    font-weight: 800;
-  }
-
-  .install-card p {
-    margin: 0 0 12px;
-    font-size: 13px;
-    color: var(--text-dim);
-  }
-
-  .install-steps {
-    margin: 0 0 16px;
-    padding-left: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    font-size: 12.5px;
-    color: var(--text-dim);
-  }
-
-  .install-note {
-    color: var(--accent-text);
-  }
-
-  .install-actions {
-    display: flex;
-    justify-content: flex-end;
   }
 
   @media (max-width: 960px) {

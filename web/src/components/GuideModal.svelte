@@ -14,7 +14,7 @@
     | 'Audio & Video'
     | 'Chat & DMs'
     | 'Host Controls'
-    | 'Privacy & Install';
+    | 'Privacy';
 
   interface GuideItem {
     title: string;
@@ -31,7 +31,7 @@
     'Audio & Video',
     'Chat & DMs',
     'Host Controls',
-    'Privacy & Install'
+    'Privacy'
   ];
 
   const ITEMS: GuideItem[] = [
@@ -281,7 +281,7 @@
     },
     {
       title: '5-Min & Max-N-User Invite Links',
-      category: 'Privacy & Install',
+      category: 'Privacy',
       where: 'Room Top Bar → Invite button',
       summary: 'Create temporary or limited-use links so forwarded invites expire automatically.',
       steps: [
@@ -293,7 +293,7 @@
     },
     {
       title: 'Live Connection Dot & Server Settings',
-      category: 'Privacy & Install',
+      category: 'Privacy',
       where: 'Room Top Bar Dot / Home Gear Icon',
       summary: 'Check real-time latency inside a call, or point standalone PC/Android apps to your server URL.',
       steps: [
@@ -303,7 +303,7 @@
     },
     {
       title: 'Invite Mode (Privacy URL vs Code + Link)',
-      category: 'Privacy & Install',
+      category: 'Privacy',
       where: 'Home → Create/Schedule → Invite Mode',
       summary: 'Choose whether rooms use an opaque link only or also provide a 6-character code.',
       steps: [
@@ -314,24 +314,13 @@
     },
     {
       title: 'Auto-Expiry (30 Minutes)',
-      category: 'Privacy & Install',
+      category: 'Privacy',
       where: 'Automatic (Server)',
       summary: 'Empty rooms automatically delete themselves along with all codes, links, and uploads.',
       steps: [
         'If a normal room has zero users for 30 minutes, it is purged completely.',
         'Scheduled rooms wait until their start time; if nobody joins within 30 minutes after start, they expire too.',
         'Expired links and codes immediately stop working.'
-      ]
-    },
-    {
-      title: 'Install / Download App (PWA)',
-      category: 'Privacy & Install',
-      where: 'Home Top Bar → Download button',
-      summary: 'Install SyncorX as a standalone lightweight app on PC or phone.',
-      steps: [
-        'Click Download on the home page (or the browser address bar Install icon over HTTPS).',
-        'On iPhone/iPad: tap Share → Add to Home Screen.',
-        'On Android LAN testing, run the server with -tls and open the https:// address.'
       ]
     }
   ];
