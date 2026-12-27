@@ -253,12 +253,21 @@ func parseAllowedOrigins() map[string]bool {
 	return out
 }
 
+// defaultAppOrigins are the built-in WebView origins used by official Tauri 2
+// desktop and mobile builds (Linux/macOS/iOS + Windows/Android).
+var defaultAppOrigins = map[string]bool{
+	"tauri://localhost":       true,
+	"http://tauri.localhost":  true,
+	"https://tauri.localhost": true,
+}
+
 func isOriginAllowed(r *http.Request, allowlist map[string]bool) bool {
 	origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
 	if origin == "" {
 		return true // Non-browser clients / same-origin requests without Origin header
 	}
-	if allowlist[strings.ToLower(origin)] {
+	lower := strings.ToLower(origin)
+	if defaultAppOrigins[lower] || allowlist[lower] {
 		return true
 	}
 	u, err := url.Parse(origin)

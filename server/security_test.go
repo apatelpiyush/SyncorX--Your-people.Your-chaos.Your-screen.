@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -256,5 +257,32 @@ func TestPasswordHashingAndInviteExpiryAndMaxUses(t *testing.T) {
 	hub.joinRoom(g3, joinRoomPayload{Name: "Third", InviteToken: limTok, Password: "room-password-1"})
 	if g3.room != nil {
 		t.Fatal("expected 3rd user to be rejected after maxUses=2")
+	}
+}
+
+func TestIsOriginAllowedForTauriAndBlocksEvil(t *testing.T) {
+	allow := map[string]bool{"https://allowed.example.com": true}
+	cases := []struct {
+		origin string
+		want   bool
+	}{
+		{"", true},
+		{"https://syncorx.onrender.com", true},
+		{"tauri://localhost", true},
+		{"http://tauri.localhost", true},
+		{"https://tauri.localhost", true},
+		{"https://allowed.example.com", true},
+		{"https://evil.example.com", false},
+		{"https://tauri.localhost.evil.com", false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest("OPTIONS", "https://syncorx.onrender.com/api/verify-password", nil)
+		req.Host = "syncorx.onrender.com"
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		if got := isOriginAllowed(req, allow); got != tc.want {
+			t.Fatalf("isOriginAllowed(%q) = %v, want %v", tc.origin, got, tc.want)
+		}
 	}
 }

@@ -823,16 +823,24 @@
   {/if}
 
   {#if showServerModal}
-    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Server Settings">
-      <div class="modal-card install-modal">
-        <div class="install-head">
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Server Settings"
+      onclick={(e) => {
+        if (e.target === e.currentTarget) showServerModal = false;
+      }}
+    >
+      <div class="modal-card server-modal">
+        <div class="server-modal-head">
           <h3>Server Settings</h3>
           <button type="button" class="btn btn-ghost btn-icon" onclick={() => (showServerModal = false)} aria-label="Close">
             <X size={16} />
           </button>
         </div>
-        <p class="install-sub">
-          Leave blank to use this site's server. For standalone PC/Android apps, enter your SyncorX HTTPS URL (e.g. <code>https://syncorx.example.com</code>).
+        <p class="server-modal-sub">
+          Leave blank to use this site's server. For standalone PC/Android apps, enter your SyncorX HTTPS URL (e.g. <code>https://syncorx.onrender.com</code>).
         </p>
         <label class="field">
           <span>Server URL</span>
@@ -897,7 +905,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 32px;
+    padding: max(16px, env(safe-area-inset-top)) max(32px, env(safe-area-inset-right)) 16px max(32px, env(safe-area-inset-left));
     border-bottom: var(--border-width) solid var(--border);
     background: var(--bg-elev);
     flex-shrink: 0;
@@ -1544,6 +1552,53 @@
     color: var(--text-dim);
   }
 
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 5, 5, 0.72);
+    backdrop-filter: blur(4px);
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    z-index: 60;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 420px;
+    background: var(--bg-elev);
+    border: var(--border-width) solid var(--border-strong);
+    box-shadow: var(--card-shadow);
+    border-radius: 2px;
+    padding: 20px;
+  }
+
+  .server-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+
+  .server-modal-head h3 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+  }
+
+  .server-modal-sub {
+    margin: 0 0 14px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-dim);
+  }
+
+  .server-modal-sub code {
+    font-size: 11.5px;
+    color: var(--text);
+  }
+
   @media (max-width: 960px) {
     .grid-shell {
       grid-template-columns: 1fr;
@@ -1558,7 +1613,7 @@
       display: none;
     }
     .nav {
-      padding: 12px 18px;
+      padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 12px max(18px, env(safe-area-inset-left));
     }
   }
 

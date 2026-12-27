@@ -1784,7 +1784,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 7px 12px;
+    padding: max(7px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 7px max(12px, env(safe-area-inset-left));
     background: var(--bg-elev);
     border: var(--border-width) solid var(--border);
     border-radius: 2px;
@@ -2460,7 +2460,7 @@
 
   @media (max-width: 640px) {
     .topbar {
-      padding: 6px 8px;
+      padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
       gap: 6px;
     }
     .tb-left,
